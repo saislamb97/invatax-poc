@@ -1,0 +1,11 @@
+:root {
+  --color-primary: var(--color-indigo);
+  --color-indigo: #6366f1;
+  --color-purple: #7e22ce;
+  --color-red: #b90624;
+  --color-cyan: #06b6d4;
+}
+
+.no-scrollbar::-webkit-scrollbar { 
+  display: none; 
+}
