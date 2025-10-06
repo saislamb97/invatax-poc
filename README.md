@@ -59,7 +59,7 @@ teamai/
 ## Prerequisites
 
 * **Python**
-* **PostgreSQL**
+* **MySQL**
 * **Redis**
 * **RabbitMQ**
 * **Elasticsearch** (see [elastic.md](elastic.md))

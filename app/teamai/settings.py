@@ -70,7 +70,6 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.humanize",
     "django.contrib.sites",
-    "django.contrib.postgres",
 
     # Search / ES
     "django_elasticsearch_dsl",
@@ -104,7 +103,6 @@ INSTALLED_APPS = [
     "memory",
     "api",
     "mcp",
-    "billing",
     "analysis",
     "notify",
     "security",
@@ -166,17 +164,22 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 # =============================================================================
-# Database (PostgreSQL)
+# Database (MySQL)
 # =============================================================================
 DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.getenv("DATABASE_NAME", "teamai"),
-        "USER": os.getenv("DATABASE_USER", "postgres"),
-        "PASSWORD": os.getenv("DATABASE_PASSWORD", ""),
+    'default': {
+        'ENGINE': 'django.db.backends.mysql',
+        "NAME": os.getenv("DATABASE_NAME", "invatex"),
+        "USER": os.getenv("DATABASE_USER", "root"),
+        "PASSWORD": os.getenv("DATABASE_PASSWORD", "root"),
         "HOST": os.getenv("DATABASE_HOST", "localhost"),
-        "PORT": os.getenv("DATABASE_PORT", "5432"),
-        "OPTIONS": {"connect_timeout": 10},
+        "PORT": os.getenv("DATABASE_PORT", "3306"),
+        'OPTIONS': {
+            'charset': 'utf8mb4',
+            'init_command': "SET collation_connection = 'utf8mb4_unicode_ci'",
+            'sql_mode': 'strict_trans_tables',
+        },
+        'CONN_MAX_AGE': 300,
     }
 }
 
@@ -207,22 +210,6 @@ CELERY_TIMEZONE = os.getenv("CELERY_TIMEZONE", os.getenv("TIME_ZONE", "Asia/Kual
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
-
-# Celery beat settings
-CELERY_BEAT_SCHEDULE = {
-    # Run every hour at minute 5
-    "billing.update_subscription_statuses.hourly": {
-        "task": "billing.tasks.update_subscription_statuses",
-        "schedule": crontab(minute=5),  # 00:05, 01:05, ...
-        "options": {"queue": "billing"},
-    },
-    # Run daily at 02:15
-    "billing.daily_subscription_maintenance": {
-        "task": "billing.tasks.daily_subscription_maintenance",
-        "schedule": crontab(minute=15, hour=2),
-        "options": {"queue": "billing"},
-    },
-}
 
 # =============================================================================
 # DRF / Swagger
@@ -298,13 +285,9 @@ STATICFILES_DIRS = [BASE_DIR / "assets"]  # optional
 
 if USE_S3:
     # ---- S3 + CloudFront basics ----
-    AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "teamai")
-    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "ap-southeast-5")
-
-    # Prefer CloudFront if provided; otherwise fall back to S3 domain
-    CF_DOMAIN = os.getenv("CF_DOMAIN", "").strip()  # e.g. d4qab9ngryx7t.cloudfront.net
-    S3_FALLBACK_DOMAIN = f"{AWS_STORAGE_BUCKET_NAME}.s3.{AWS_S3_REGION_NAME}.amazonaws.com"
-    S3_CUSTOM_DOMAIN = os.getenv("AWS_S3_CUSTOM_DOMAIN", CF_DOMAIN or S3_FALLBACK_DOMAIN)
+    AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "teamm8-s3")
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "ap-southeast-1")
+    S3_CUSTOM_DOMAIN = os.getenv("AWS_S3_CUSTOM_DOMAIN", "teamm8.tm8.ai")
 
     # Django URLS (must end with "/")
     STATIC_URL = f"https://{S3_CUSTOM_DOMAIN}/static/"
@@ -436,10 +419,6 @@ DJANGO_KAFKA = {
 # Notify app integration
 NOTIFY_TOPIC        = os.getenv("NOTIFY_TOPIC", "notify.events.v1")
 NOTIFY_GROUP_PREFIX = os.getenv("NOTIFY_GROUP_PREFIX", "notify_user_")
-
-# Billing / Stripe
-STRIPE_SECRET_KEY = os.getenv('STRIPE_SECRET_KEY')
-STRIPE_WEBHOOK_SECRET = os.getenv('STRIPE_WEBHOOK_SECRET')
 
 # =============================================================================
 # Temp / Logs

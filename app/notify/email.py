@@ -19,11 +19,6 @@ USE_CELERY = False  # flip to True if you wire the optional Celery task at the b
 
 
 def _pref_allows_email(n: Notification) -> bool:
-    """
-    Per-user switchboard:
-      - exact key match (e.g., "billing.payment_succeeded")
-      - otherwise default to "channels" field on the Notification
-    """
     pref = NotificationPreference.objects.filter(user_id=n.user_id, key=n.key).first()
     if pref is not None:
         return bool(pref.email_enabled)

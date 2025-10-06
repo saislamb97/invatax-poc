@@ -14,7 +14,6 @@ from django.utils import timezone
 from agent.models import Agent
 from agent.selectors import get_agents_by_user
 from memory.models import Chat
-from billing.models import Subscription  # ✅ corrected import
 
 
 CACHE_TTL_SECONDS = 60  # small, safe cache to smooth bursts
@@ -23,7 +22,7 @@ CACHE_TTL_SECONDS = 60  # small, safe cache to smooth bursts
 def get_dashboard_data(user_id: int, start: datetime, end: datetime) -> Dict[str, Any]:
     """
     Private dashboard aggregates between [start, end].
-    Models: Agent (+Avatar), Chat, Subscription, and user basics.
+    Models: Agent (+Avatar), Chat, and user basics.
     """
     # Normalize window
     tz = timezone.get_current_timezone()
@@ -66,7 +65,6 @@ def get_dashboard_data(user_id: int, start: datetime, end: datetime) -> Dict[str
         "hour_zone_metrics": hour_zone_metrics(chats_qs),
         "activity_timeseries": activity_timeseries(chats_qs),
         "agents_summary": agents_summary(chats_qs, agents_by_id),
-        "subscription_summary": subscription_summary(user_id),
     })
 
     cache.set(ckey, payload, CACHE_TTL_SECONDS)
@@ -302,39 +300,6 @@ def agents_summary(chats_qs, agents_by_id: Dict[int, Agent]) -> List[Dict[str, A
     return sorted(out, key=lambda x: x["total_chats"], reverse=True)
 
 
-def subscription_summary(user_id: int) -> Dict[str, Any]:
-    sub = (
-        Subscription.objects
-        .filter(user_id=user_id)
-        .select_related("package")
-        .order_by("-created_at")
-        .first()
-    )
-    if not sub:
-        return {
-            "has_subscription": False,
-            "status": "NONE",
-            "plan": None,
-            "billing_cycle": None,
-            "is_current": False,
-            "days_remaining": 0,
-            "period_start": None,
-            "period_end": None,
-            "price_locked": "0.00",
-        }
-    return {
-        "has_subscription": True,
-        "status": sub.status,
-        "plan": sub.package.name if sub.package_id else None,
-        "billing_cycle": sub.billing_cycle,
-        "is_current": sub.is_current,
-        "days_remaining": sub.days_remaining,
-        "period_start": sub.current_period_start.isoformat() if sub.current_period_start else None,
-        "period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
-        "price_locked": str(sub.price_locked),
-    }
-
-
 def _empty_dashboard() -> Dict[str, Any]:
     return {
         "user": {"id": None, "email": None, "username": None, "first_name": None,
@@ -353,9 +318,4 @@ def _empty_dashboard() -> Dict[str, Any]:
         "hour_zone_metrics": {"zones": [], "peak_visitors_zone": {}, "peak_chats_zone": {}},
         "activity_timeseries": [],
         "agents_summary": [],
-        "subscription_summary": {
-            "has_subscription": False, "status": "NONE", "plan": None, "billing_cycle": None,
-            "is_current": False, "days_remaining": 0, "period_start": None, "period_end": None,
-            "price_locked": "0.00",
-        },
     }

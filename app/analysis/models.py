@@ -3,7 +3,6 @@ from django.db import models
 from user.models import User
 from django.utils import timezone
 from agent.models import Agent
-from django.contrib.postgres.indexes import GinIndex
 
 
 class TimeStampedModel(models.Model):
@@ -52,7 +51,6 @@ class History(TimeStampedModel):
         indexes = [
             models.Index(fields=["session", "created_at"]),
             models.Index(fields=["created_at"]),
-            GinIndex(fields=["meta"]),  # PostgreSQL only
         ]
 
     def __str__(self):

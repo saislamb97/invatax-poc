@@ -29,22 +29,3 @@ def project_settings(request):
     return {
         "project": ProjectConfig.get_cached()
     }
-
-
-def subscription_info(request):
-    """
-    Provides subscription usage stats for the current user.
-    ⚠️ NOTE: Values are **static placeholders** for now.
-              Replace with real billing/usage integration later.
-    Usage in templates:
-        {{ subscription.voice_minutes }}     → remaining voice minutes
-        {{ subscription.text_responses }}    → remaining text responses
-        {{ subscription.add_credits_url }}   → link to add credits
-    """
-    return {
-        "subscription": {
-            "voice_minutes": 60,          # static example → replace later
-            "text_responses": 120,        # static example → replace later
-            "add_credits_url": "",
-        }
-    }

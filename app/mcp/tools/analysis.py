@@ -240,8 +240,6 @@ def analytic_top_question_kinds(
     Great for producing bar charts or a compact “What are users asking?” snapshot.
 
     Heuristic Categories (substring rules, order-matched):
-      - **billing**: invoice, refund, charge, receipt, payment
-      - **pricing**: price, plan, cost, subscription, upgrade
       - **tech**: error, api, integrat*, deploy, latency, timeout, server, auth, token
       - **onboarding**: start, setup, install, "how do i", getting started, tutorial
       - **account**: login, password, account, profile, email change
@@ -304,8 +302,6 @@ def analytic_top_question_kinds(
     from collections import Counter
     buckets = Counter()
     rules = [
-        ("billing",    ["invoice", "billing", "refund", "charge", "receipt", "payment"]),
-        ("pricing",    ["price", "plan", "cost", "subscription", "upgrade", "downgrade"]),
         ("tech",       ["error", "api", "integrat", "deploy", "latency", "timeout", "server", "auth", "token"]),
         ("onboarding", ["start", "setup", "install", "how do i", "getting started", "tutorial"]),
         ("account",    ["login", "password", "account", "profile", "email change"]),

@@ -24,7 +24,7 @@ fi
 # pip freeze > requirements.txt
 
 # Kill old processes on common ports
-for port in 8000 5555; do
+for port in 8002 5555; do
   pid=$(lsof -ti:$port || true)
   [[ -n "$pid" ]] && kill -9 "$pid" || true
 done
@@ -58,24 +58,6 @@ else
   echo "❌ Kafka not running on :9092"; exit 1
 fi
 
-# --- Database check ---
-echo "⏳ Waiting for Postgres on port 5432..."
-until nc -z 127.0.0.1 5432; do
-  sleep 2
-done
-echo "✅ Postgres is ready."
-
-# --- Frontend build (chatbot) ---
-if [ -d "chatbot" ]; then
-  echo "🌐 Building frontend (chatbot)..."
-  cd chatbot
-  npm install
-  npm run build
-  cd ..
-else
-  echo "⚠️ chatbot directory not found, skipping frontend build."
-fi
-
 # --- Django setup ---
 echo "📦 Running Django setup..."
 cd app
@@ -86,7 +68,6 @@ python manage.py collectstatic --noinput
 # --- Bootstrap defaults ---
 echo "🗝️ Seeding defaults..."
 python manage.py seed_default_superuser || true
-python manage.py seed_default_billing || true
 python manage.py fix_agent_appearance || true
 python manage.py seed_default_voice || true
 python manage.py seed_default_llm_config || true
@@ -98,8 +79,8 @@ honcho start &
 HONCHO_PID=$!
 
 # Wait for Django port to be ready
-echo "⏳ Waiting for Django on port 8000..."
-until nc -z 127.0.0.1 8000; do
+echo "⏳ Waiting for Django on port 8002..."
+until nc -z 127.0.0.1 8002; do
   sleep 2
 done
 echo "✅ Django is ready."

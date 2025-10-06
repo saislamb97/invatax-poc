@@ -10,7 +10,6 @@ from django.core.cache import cache
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
-from django.contrib.postgres.fields import ArrayField
 
 from agent.utils import (
     agent_desktop_upload_path,
@@ -34,6 +33,12 @@ from user.models import User
 logger = logging.getLogger(__name__)
 CACHE_TTL = int(getattr(settings, "CACHE_TTL", 600))
 
+def validate_tools(value):
+    """Ensure each tool is one of the allowed choices."""
+    valid_choices = [c[0] for c in AGENT_TOOL_CHOICES]
+    invalid = [v for v in value if v not in valid_choices]
+    if invalid:
+        raise ValidationError(f"Invalid tools: {', '.join(invalid)}")
 
 # -----------------------------
 # Cache helper
@@ -146,11 +151,12 @@ class Agent(CacheMixin, models.Model):
     role = models.TextField(max_length=500, blank=True)
     prompt = models.TextField(max_length=1000, blank=True)
 
-    # tools & websites
-    tools = ArrayField(
-        base_field=models.CharField(max_length=50, choices=AGENT_TOOL_CHOICES),
+    # ✅ tools & websites — now MySQL compatible
+    tools = models.JSONField(
         default=default_agent_tools,
         blank=True,
+        validators=[validate_tools],
+        help_text="List of tool identifiers from AGENT_TOOL_CHOICES.",
     )
     websites = models.JSONField(default=default_agent_websites, blank=True)
 

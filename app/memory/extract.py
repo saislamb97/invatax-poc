@@ -128,7 +128,7 @@ _CTRL_RE = re.compile(r'[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]')
 
 def _sanitize_text(s: Optional[str], *, keep_newlines: bool = True) -> str:
     """
-    Make text safe for Postgres TEXT/JSON:
+    Make text safe for TEXT/JSON:
       - normalize CRLF → LF
       - strip NULs and disallowed control characters
       - optionally collapse newlines

@@ -56,7 +56,7 @@ ANALYSIS_TOOLS: Dict[str, Dict[str, str]] = {
     },
     "analytic_top_question_kinds": {
         "label": "Top Question Categories",
-        "description": "Categorize and count the most common user questions (billing, pricing, tech, account, etc.) in recent chats.",
+        "description": "Categorize and count the most common user questions (pricing, tech, account, etc.) in recent chats.",
     },
 }
 

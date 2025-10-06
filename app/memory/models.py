@@ -1,7 +1,6 @@
 from __future__ import annotations
 from django.db import models
 from django.utils import timezone
-from django.contrib.postgres.indexes import GinIndex
 
 from memory.utils import knowledge_upload_path
 from user.models import User
@@ -59,7 +58,6 @@ class Knowledge(TenantModel, TimeStampedModel):
         indexes  = [
             models.Index(fields=["user", "agent", "created_at"]),
             models.Index(fields=["status", "created_at"]),
-            GinIndex(fields=["meta"]),
         ]
 
     def __str__(self) -> str:
