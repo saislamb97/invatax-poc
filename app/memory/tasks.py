@@ -1,18 +1,16 @@
 from __future__ import annotations
-import os, logging, hashlib
+import os, logging, hashlib, tempfile, contextlib
 from datetime import timedelta
 from pathlib import Path
-from typing import Generator
-from django.db.models.fields.files import FieldFile
-import tempfile
-import contextlib
-from typing import List, Dict, Any, Optional
+from typing import Generator, List, Dict, Any, Optional
 
 from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
 from django.core.cache import cache
 from django.db.models import Count
+from django.db.models.fields.files import FieldFile
+
 from elasticsearch_dsl.connections import connections
 from elasticsearch.helpers import bulk
 from langchain_openai import OpenAIEmbeddings
@@ -26,7 +24,7 @@ from .structure import build_chunks
 log = logging.getLogger(__name__)
 
 # -------------------------------------------------------------------
-# Embedding setup (OpenAI)
+# Embedding setup (OpenAI) with safe fallback
 # -------------------------------------------------------------------
 try:
     _cfg = get_llm_config()
@@ -38,6 +36,7 @@ try:
         try:
             return _emb.embed_query(text or "")
         except Exception:
+            log.exception("[embed] OpenAI embed_query failed; returning zero vector")
             return [0.0] * _EMBED_DIMS
 except Exception:
     _EMBED_DIMS = int(os.getenv("OPENAI_EMBED_DIMS", "1536"))
@@ -60,7 +59,6 @@ def _es():
             return connections.get_connection("default")
         raise RuntimeError("Elasticsearch 'default' connection is not configured.")
 
-
 def _es_config() -> Dict[str, Any]:
     return {
         "index_chunks": getattr(settings, "ES_INDEX_KNOWLEDGE_CHUNKS", "knowledge_chunks"),
@@ -69,9 +67,8 @@ def _es_config() -> Dict[str, Any]:
         "timeout": int(getattr(settings, "ES_REQUEST_TIMEOUT", 20)),
     }
 
-
 def _chunk_mapping(dims: int, shards: int, replicas: int) -> Dict[str, Any]:
-    """Define ES mapping for knowledge chunks."""
+    """Define ES mapping for knowledge chunks"""
     return {
         "settings": {"number_of_shards": shards, "number_of_replicas": replicas},
         "mappings": {
@@ -79,7 +76,6 @@ def _chunk_mapping(dims: int, shards: int, replicas: int) -> Dict[str, Any]:
                 "chunk_id": {"type": "keyword"},
                 "knowledge_id": {"type": "integer"},
                 "agent_id": {"type": "integer"},
-                "version": {"type": "integer"},
                 "title": {"type": "text"},
                 "content": {"type": "text"},
                 "meta": {"type": "object", "enabled": True},
@@ -94,18 +90,48 @@ def _chunk_mapping(dims: int, shards: int, replicas: int) -> Dict[str, Any]:
         },
     }
 
-
 def _ensure_chunk_index(es, name: str, shards: int, replicas: int):
     """Create the chunk index if not existing."""
     try:
         if not es.indices.exists(index=name):
             es.indices.create(index=name, body=_chunk_mapping(_EMBED_DIMS, shards, replicas))
+            log.info("[chunks] created index=%s", name)
     except Exception:
-        log.exception("[chunks] ensure index failed")
+        log.exception("[chunks] ensure index failed name=%s", name)
 
 
 # -------------------------------------------------------------------
-# Lightweight ES document sync
+# ES sync utilities (synchronous to avoid races)
+# -------------------------------------------------------------------
+def _sync_knowledge_meta_now(knowledge_id: int) -> None:
+    """Synchronously update ES KnowledgeDocument (with refresh)."""
+    try:
+        doc = KnowledgeDocument()
+        qs = Knowledge.objects.filter(pk=knowledge_id).only(
+            "id", "agent_id", "title", "mime_type", "status", "meta", "created_at"
+        )
+        if qs.exists():
+            doc.update(qs, refresh=True)  # force visibility now
+    except Exception:
+        log.exception("[meta] immediate knowledge sync failed id=%s", knowledge_id)
+
+def _delete_knowledge_chunks(es, index_name: str, knowledge_id: int, *, timeout: int) -> None:
+    """Delete all chunk docs for a Knowledge (used on delete or rebuild)."""
+    try:
+        es.delete_by_query(
+            index=index_name,
+            body={"query": {"term": {"knowledge_id": knowledge_id}}},
+            conflicts="proceed",
+            refresh=True,
+            request_timeout=timeout,
+        )
+        log.info("[chunks] delete_by_query knowledge_id=%s index=%s", knowledge_id, index_name)
+    except Exception:
+        log.exception("[chunks] delete_by_query failed knowledge_id=%s", knowledge_id)
+
+
+# -------------------------------------------------------------------
+# Lightweight ES document sync tasks
 # -------------------------------------------------------------------
 @shared_task
 def task_sync_knowledge_meta(knowledge_id: int, delete: bool = False) -> None:
@@ -115,18 +141,19 @@ def task_sync_knowledge_meta(knowledge_id: int, delete: bool = False) -> None:
         if delete:
             try:
                 doc.get(id=knowledge_id).delete(ignore=404)
+                log.info("[meta] deleted KnowledgeDocument id=%s", knowledge_id)
             except Exception:
-                pass
+                log.exception("[meta] delete KnowledgeDocument failed id=%s", knowledge_id)
             return
 
         qs = Knowledge.objects.filter(pk=knowledge_id).only(
             "id", "agent_id", "title", "mime_type", "status", "meta", "created_at"
         )
         if qs.exists():
-            doc.update(qs)
+            doc.update(qs, refresh=True)
+            log.info("[meta] synced KnowledgeDocument id=%s", knowledge_id)
     except Exception:
         log.exception("[meta] knowledge sync failed id=%s", knowledge_id)
-
 
 @shared_task
 def task_sync_chat_meta(chat_id: int, delete: bool = False) -> None:
@@ -136,19 +163,24 @@ def task_sync_chat_meta(chat_id: int, delete: bool = False) -> None:
         if delete:
             try:
                 doc.get(id=chat_id).delete(ignore=404)
+                log.info("[meta] deleted ChatDocument id=%s", chat_id)
             except Exception:
-                pass
+                log.exception("[meta] delete ChatDocument failed id=%s", chat_id)
             return
 
         qs = Chat.objects.filter(pk=chat_id).only(
-            "id", "visitor_id", "query", "citations", "meta", "created_at"
+            "id", "visitor_id", "query", "answer", "citations", "meta", "created_at"
         )
         if qs.exists():
-            doc.update(qs)
+            doc.update(qs, refresh=True)
+            log.info("[meta] synced ChatDocument id=%s", chat_id)
     except Exception:
         log.exception("[meta] chat sync failed id=%s", chat_id)
 
 
+# -------------------------------------------------------------------
+# File handling: works for local or S3 (storage-agnostic)
+# -------------------------------------------------------------------
 @contextlib.contextmanager
 def _local_path_for_filefield(ff: FieldFile) -> Generator[Path, None, None]:
     """
@@ -158,17 +190,24 @@ def _local_path_for_filefield(ff: FieldFile) -> Generator[Path, None, None]:
     """
     # Try native .path() (FileSystemStorage)
     try:
-        p = Path(ff.storage.path(ff.name))  # S3 will raise NotImplementedError
+        p = Path(ff.storage.path(ff.name))  # S3 raises NotImplementedError
         yield p
         return
     except (AttributeError, NotImplementedError):
         pass
 
     # Stream to a temporary local file for S3, etc.
-    tmp = tempfile.NamedTemporaryFile(delete=False)
+    suffix = ""
     try:
-        for chunk in ff.chunks():
-            tmp.write(chunk)
+        suffix = Path(ff.name).suffix
+    except Exception:
+        pass
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    try:
+        with ff.open("rb"):  # ensures remote storages stream properly
+            for chunk in ff.chunks():
+                tmp.write(chunk)
         tmp.flush()
         tmp.close()
         yield Path(tmp.name)
@@ -178,6 +217,7 @@ def _local_path_for_filefield(ff: FieldFile) -> Generator[Path, None, None]:
         except Exception:
             pass
 
+
 # -------------------------------------------------------------------
 # Chunk rebuild and embedding
 # -------------------------------------------------------------------
@@ -186,46 +226,62 @@ def task_rebuild_chunks(self, knowledge_id: int) -> None:
     """Rebuild text chunks and embeddings for a Knowledge record."""
     k = Knowledge.objects.filter(pk=knowledge_id).select_related("agent").first()
     if not k or not k.file:
+        log.warning("[chunks] knowledge=%s missing or no file; nothing to do", knowledge_id)
         return
 
+    # Set processing in DB and ES synchronously (no race)
     Knowledge.objects.filter(pk=k.pk).update(status="processing")
+    _sync_knowledge_meta_now(k.pk)
+    log.info("[chunks] k=%s set status=processing", k.pk)
 
-    es, cfg = _es(), _es_config()
-    if not es:
+    # ES client + index readiness
+    try:
+        es = _es()
+    except Exception:
         Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={"error": "es_unavailable"})
-        task_sync_knowledge_meta.delay(k.pk)
+        _sync_knowledge_meta_now(k.pk)
+        log.exception("[chunks] k=%s ES unavailable", k.pk)
         return
 
+    cfg = _es_config()
     _ensure_chunk_index(es, cfg["index_chunks"], cfg["shards"], cfg["replicas"])
 
     # Work with a local path regardless of storage backend
     with _local_path_for_filefield(k.file) as path:
         if not path.exists():
             Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={"error": "file_missing"})
-            task_sync_knowledge_meta.delay(k.pk)
+            _sync_knowledge_meta_now(k.pk)
+            log.error("[chunks] k=%s local path missing", k.pk)
             return
 
-        title = k.title or path.name
+        title = (k.title or path.name).strip() or path.name
 
         # Detect and extract text
         if not k.mime_type:
             try:
-                k.mime_type = detect_mime(path)
-                Knowledge.objects.filter(pk=k.pk).update(mime_type=k.mime_type)
+                mime = detect_mime(path)
+                Knowledge.objects.filter(pk=k.pk).update(mime_type=mime)
+                k.mime_type = mime
             except Exception:
                 k.mime_type = "application/octet-stream"
 
         try:
             text = extract_text(path, k.mime_type)
         except Exception:
+            log.exception("[chunks] k=%s extract_text failed", k.pk)
             text = ""
 
+        file_size = path.stat().st_size if path.exists() else None
         if not text.strip():
-            Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={"error": "empty_content"})
-            task_sync_knowledge_meta.delay(k.pk)
+            Knowledge.objects.filter(pk=k.pk).update(
+                status="failed",
+                meta={"error": "empty_content", "file_size_bytes": file_size, "mime_type": k.mime_type},
+            )
+            _sync_knowledge_meta_now(k.pk)
+            log.error("[chunks] k=%s empty content; mime=%s size=%s", k.pk, k.mime_type, file_size)
             return
 
-        # Save content to DB (not to ES)
+        # Save raw content to DB (not ES)
         Knowledge.objects.filter(pk=k.pk).update(content=text)
 
         # Compute metadata
@@ -239,12 +295,10 @@ def task_rebuild_chunks(self, knowledge_id: int) -> None:
             except Exception:
                 return None
 
-        file_size = path.stat().st_size if path.exists() else None
         now = timezone.now().isoformat()
-
+        prev_meta = k.meta or {}
         meta = {
-            **(k.meta or {}),
-            "version": int((k.meta or {}).get("version", 0)) + 1,
+            **prev_meta,
             "file_name": path.name,
             "file_size_bytes": file_size,
             "file_sha256": _sha256(str(path)),
@@ -256,20 +310,32 @@ def task_rebuild_chunks(self, knowledge_id: int) -> None:
         chunks = build_chunks(text, doc_title=title, max_len=300, overlap=120)
         if not chunks:
             Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={**meta, "error": "no_chunks"})
-            task_sync_knowledge_meta.delay(k.pk)
+            _sync_knowledge_meta_now(k.pk)
+            log.error("[chunks] k=%s produced no chunks", k.pk)
             return
 
-        version = meta["version"]
+        meta["chunk_count"] = len(chunks)
+        log.info("[chunks] k=%s extracted=%s chars; chunks=%s; mime=%s",
+                 k.pk, len(text), meta["chunk_count"], k.mime_type)
+
+        try:
+            _delete_knowledge_chunks(es, cfg["index_chunks"], k.pk, timeout=cfg["timeout"])
+            es.indices.refresh(index=cfg["index_chunks"])
+        except Exception:
+            Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={**meta, "error": "delete_old_chunks_failed"})
+            _sync_knowledge_meta_now(k.pk)
+            log.exception("[chunks] k=%s failed to delete previous chunks", k.pk)
+            return
+
         actions = [
             {
                 "_op_type": "index",
                 "_index": cfg["index_chunks"],
-                "_id": f"{k.pk}:v{version}:{i:06d}",
+                "_id": f"{k.pk}:{i:06d}",
                 "_source": {
-                    "chunk_id": f"{k.pk}:v{version}:{i:06d}",
+                    "chunk_id": f"{k.pk}:{i:06d}",
                     "knowledge_id": k.pk,
                     "agent_id": k.agent_id,
-                    "version": version,
                     "title": c.get("title") or title,
                     "content": c.get("content") or "",
                     "meta": meta,
@@ -282,21 +348,33 @@ def task_rebuild_chunks(self, knowledge_id: int) -> None:
 
         try:
             bulk(es, actions, request_timeout=cfg["timeout"])
+            es.indices.refresh(index=cfg["index_chunks"])
         except Exception:
             Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={**meta, "error": "bulk_failed"})
-            task_sync_knowledge_meta.delay(k.pk)
+            _sync_knowledge_meta_now(k.pk)
+            log.exception("[chunks] k=%s bulk index failed", k.pk)
             return
 
-    # Mark as indexed
+        # Optional: sanity check the number of docs now in ES
+        try:
+            count = es.count(index=cfg["index_chunks"], body={"query": {"term": {"knowledge_id": k.pk}}})["count"]
+            if count != meta["chunk_count"]:
+                log.error("[chunks] k=%s mismatch: expected=%s, es_count=%s", k.pk, meta["chunk_count"], count)
+        except Exception:
+            log.exception("[chunks] k=%s post-bulk count check failed", k.pk)
+
+    # Mark as indexed (DB) and sync to ES immediately
     Knowledge.objects.filter(pk=k.pk).update(status="indexed", meta=meta)
-    task_sync_knowledge_meta.delay(k.pk)
+    _sync_knowledge_meta_now(k.pk)
+    log.info("[chunks] k=%s set status=indexed", k.pk)
+
 
 # -------------------------------------------------------------------
 # Janitor: prune idle Visitors (default 30 minutes)
 # -------------------------------------------------------------------
-LOCK_KEY_PRUNE       = "memory:prune_idle_visitors:lock"
-COOLDOWN_KEY_PRUNE   = "memory:prune_idle_visitors:recent"
-LOCK_EXPIRE_S_PRUNE  = 30
+LOCK_KEY_PRUNE = "memory:prune_idle_visitors:lock"
+COOLDOWN_KEY_PRUNE = "memory:prune_idle_visitors:recent"
+LOCK_EXPIRE_S_PRUNE = 30
 COOLDOWN_SECONDS_PRUNE = 30
 
 def _acquire_lock(key: str, ttl: int) -> bool:
@@ -314,7 +392,6 @@ def _cooldown_ok(key: str, cooldown_s: int) -> bool:
         return True
     except Exception:
         return True
-
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=10, ignore_result=True)
 def prune_idle_visitors(self, minutes: int = 30) -> None:
@@ -341,23 +418,5 @@ def prune_idle_visitors(self, minutes: int = 30) -> None:
         log.info("[memory] prune_idle_visitors: minutes=%s, deleted=%s", minutes, deleted)
     except Exception as e:
         log.exception("[memory] prune_idle_visitors failed: %s", e)
-    finally:
-        cache.delete(LOCK_KEY_PRUNE)
-
-
-def trigger_prune_idle_visitors(*, force: bool = False, minutes: int = 30) -> bool:
-    if not force and not _cooldown_ok(COOLDOWN_KEY_PRUNE, COOLDOWN_SECONDS_PRUNE):
-        log.info("[memory] trigger_prune_idle_visitors skipped: recent run")
-        return False
-    if not _acquire_lock(LOCK_KEY_PRUNE, LOCK_EXPIRE_S_PRUNE):
-        log.info("[memory] trigger_prune_idle_visitors skipped: already running")
-        return False
-    try:
-        prune_idle_visitors.delay(minutes=minutes)
-        log.info("[memory] dispatched prune_idle_visitors(minutes=%s)", minutes)
-        return True
-    except Exception as e:
-        log.exception("[memory] failed to enqueue prune_idle_visitors: %s", e)
-        return False
     finally:
         cache.delete(LOCK_KEY_PRUNE)

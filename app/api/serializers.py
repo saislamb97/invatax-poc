@@ -1,7 +1,10 @@
+from __future__ import annotations
+from typing import List
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
+
 from agent.models import Agent, Avatar
 from memory.models import Chat, Visitor, ApiUser
-from django.conf import settings
 
 
 # ==========================================================
@@ -12,24 +15,6 @@ class AvatarSerializer(serializers.ModelSerializer):
         model = Avatar
         fields = ("datafile", "frameworkfile", "wasmfile")
         read_only_fields = fields
-
-
-# ==========================================================
-# Agent
-# ==========================================================
-class AgentSerializer(serializers.ModelSerializer):
-    avatar = AvatarSerializer(read_only=True)
-    builder_js = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Agent
-        fields = ("bot_id", "name", "thumbnail", "avatar", "builder_js")
-        read_only_fields = fields  # no trailing comma!
-
-    def get_builder_js(self, obj):
-        request = self.context.get("request")
-        path = getattr(settings, "BUILDER_JS_URL", "/static/js/build.loader.js")
-        return request.build_absolute_uri(path) if request else path
 
 
 # ==========================================================
@@ -53,11 +38,25 @@ class VisitorSerializer(serializers.ModelSerializer):
         fields = ("thread_id", "created_at", "chats")
         read_only_fields = fields
 
-    def get_chats(self, obj):
+    @extend_schema_field(ChatSerializer(many=True))
+    def get_chats(self, obj) -> List[dict]:
+        """Return the (already paginated) list of chats for this visitor."""
         chats_page = self.context.get("chats_page")
         if chats_page:
             return ChatSerializer(chats_page, many=True, context=self.context).data
         return []
+
+
+# ==========================================================
+# Agent
+# ==========================================================
+class AgentSerializer(serializers.ModelSerializer):
+    avatar = AvatarSerializer(read_only=True)
+
+    class Meta:
+        model = Agent
+        fields = ("bot_id", "name", "thumbnail", "avatar")
+        read_only_fields = fields
 
 
 # ==========================================================
@@ -71,7 +70,9 @@ class ApiUserSerializer(serializers.ModelSerializer):
         fields = ("external_user_id", "created_at", "visitors")
         read_only_fields = fields
 
-    def get_visitors(self, obj):
+    @extend_schema_field(VisitorSerializer(many=True))
+    def get_visitors(self, obj) -> List[dict]:
+        """Return the (already paginated) list of visitors for this API user."""
         visitors_page = self.context.get("visitors_page")
         if visitors_page:
             return VisitorSerializer(visitors_page, many=True, context=self.context).data

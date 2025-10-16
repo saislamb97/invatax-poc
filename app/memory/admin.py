@@ -50,7 +50,6 @@ class KnowledgeAdmin(PrettyMixin, admin.ModelAdmin):
         "agent",
         "mime_type",
         "status",
-        "chunks_count",
         "created_at",
     )
     list_filter = ("status", "mime_type", "user", "agent", "created_at")
@@ -90,13 +89,6 @@ class KnowledgeAdmin(PrettyMixin, admin.ModelAdmin):
     @admin.display(description="Meta")
     def meta_pretty(self, obj: Knowledge):
         return self._json_pretty(obj.meta)
-
-    @admin.display(description="Chunks")
-    def chunks_count(self, obj: Knowledge):
-        try:
-            return int((obj.meta or {}).get("chunks", 0))
-        except Exception:
-            return "—"
 
 
 # ==========================================================

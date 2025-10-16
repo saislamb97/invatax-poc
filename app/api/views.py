@@ -91,10 +91,21 @@ def get_or_create_valid_api_user(api_client: ApiClient, external_user_id: str) -
 # Pagination
 # ==========================================================
 class DefaultPagination(PageNumberPagination):
-    """Default pagination settings shared across endpoints."""
     page_size = 10
     page_size_query_param = "page_size"
     max_page_size = 100
+
+    def get_paginated_response(self, data):
+        return Response({
+            "status": "success",
+            "message": "ok",
+            "data": {
+                "count": self.page.paginator.count,
+                "next": self.get_next_link(),
+                "previous": self.get_previous_link(),
+                "results": data,
+            }
+        }, status=200)
 
 
 # ==========================================================
@@ -115,11 +126,19 @@ class DefaultPagination(PageNumberPagination):
     responses={200: AgentSerializer},
 )
 class AgentView(RetrieveAPIView):
-    """Return Agent detail (with Avatar)."""
     queryset = Agent.objects.select_related("avatar")
     serializer_class = AgentSerializer
     permission_classes = [HasValidAPIKeyAndAllowedOrigin]
     lookup_field = "bot_id"
+
+    def retrieve(self, request, *args, **kwargs):
+        try:
+            instance = self.get_object()  # raises NotFound -> handled centrally
+            data = self.get_serializer(instance).data
+            return Response({"status": "success", "message": "ok", "data": data}, status=200)
+        except Exception as e:
+            # Anything unexpected -> let the exception handler wrap it
+            raise
 
 
 # ==========================================================
@@ -154,13 +173,6 @@ class AgentView(RetrieveAPIView):
     responses={200: ApiUserSerializer},
 )
 class ApiUserView(GenericAPIView):
-    """
-    POST:
-    {
-      "external_user_id": "abc123",
-      "bot_id": "uuid-of-agent"
-    }
-    """
     serializer_class = ApiUserSerializer
     permission_classes = [HasValidAPIKeyAndAllowedOrigin]
     pagination_class = DefaultPagination
@@ -170,23 +182,20 @@ class ApiUserView(GenericAPIView):
         bot_id = request.data.get("bot_id")
 
         if not external_user_id or not bot_id:
+            # handled -> {"status":"bad_request", ...}
             raise ValidationError("'external_user_id' and 'bot_id' are required.")
 
-        # 1️⃣ Resolve ApiClient
         api_client = _get_api_client_from_request(request)
         if not api_client:
             raise ValidationError("Invalid or inactive API key.")
 
-        # 2️⃣ Resolve Agent
         try:
             agent = Agent.objects.select_related("user").get(bot_id=bot_id)
         except Agent.DoesNotExist:
-            raise ValidationError("Agent not found.")
+            raise NotFound("Agent not found.")
 
-        # 3️⃣ Create or reuse ApiUser
         api_user, _created = get_or_create_valid_api_user(api_client, external_user_id)
 
-        # 4️⃣ Ensure a Visitor for (api_user, agent)
         visitor = (
             Visitor.objects.filter(api_user=api_user, agent=agent)
             .order_by("-created_at")
@@ -201,13 +210,15 @@ class ApiUserView(GenericAPIView):
                 origin=_get_origin_host(request) or "",
             )
 
-        # 5️⃣ Return ApiUser with paginated Visitors
         visitors_qs = api_user.visitors.order_by("-created_at")
         paginator = self.pagination_class()
         visitors_page = paginator.paginate_queryset(visitors_qs, request)
 
-        serializer = self.get_serializer(api_user, context={"visitors_page": visitors_page})
-        return paginator.get_paginated_response(serializer.data)
+        # The serializer can read 'visitors_page' from context to build results
+        ser = self.get_serializer(api_user, context={"visitors_page": visitors_page})
+        # paginator.get_paginated_response() already wraps with {"status":"success",...}
+        return paginator.get_paginated_response(ser.data)
+
 
 
 # ==========================================================
@@ -242,8 +253,8 @@ class ApiUserView(GenericAPIView):
     responses={200: VisitorSerializer},
 )
 class VisitorView(RetrieveAPIView):
-    """Return Visitor detail with its paginated chat messages."""
     serializer_class = VisitorSerializer
+    # permission_classes = [HasValidAPIKeyAndAllowedOrigin]
     pagination_class = DefaultPagination
     lookup_field = "thread_id"
 
@@ -251,9 +262,7 @@ class VisitorView(RetrieveAPIView):
         return Visitor.objects.select_related("agent", "api_user").prefetch_related("chats")
 
     def retrieve(self, request, *args, **kwargs):
-        visitor = self.get_object()
-
-        # validate thread_id format (extra safety)
+        visitor = self.get_object()  # NotFound -> handled
         if not is_valid_thread_id(visitor.thread_id):
             raise ValidationError("Invalid thread_id format.")
 

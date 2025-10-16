@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 from celery.schedules import crontab
+from kombu import Queue
 from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
@@ -194,41 +195,92 @@ DATABASES = {
 }
 
 # =============================================================================
-# Redis / Cache / Channels
+# Redis endpoints (split per subsystem; override via env)
 # =============================================================================
-REDIS_URL = os.getenv("REDIS_URL", f"redis://localhost:6379/0")
+REDIS_URL_CACHE    = os.getenv("REDIS_URL_CACHE",    "redis://localhost:6379/1")
+REDIS_URL_CHANNELS = os.getenv("REDIS_URL_CHANNELS", "redis://localhost:6379/2")
+REDIS_URL_CELERY   = os.getenv("CELERY_BROKER_URL",  "redis://localhost:6379/3")  # broker
+REDIS_URL_RESULTS  = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/4")
 
+# =============================================================================
+# Cache (Django)
+# =============================================================================
 CACHES: Dict[str, Any] = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": REDIS_URL,
+        "LOCATION": REDIS_URL_CACHE,
+        # Optional: small key prefix if you share Redis across projects
+        "KEY_PREFIX": os.getenv("CACHE_KEY_PREFIX", "invatex"),
     }
 }
 
+# =============================================================================
+# Channels (Django Channels)
+# =============================================================================
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [REDIS_URL]},
+        "CONFIG": {"hosts": [REDIS_URL_CHANNELS]},
     }
 }
 
 # =============================================================================
-# Celery
+# Celery (Redis broker/result)
 # =============================================================================
-CELERY_TASK_TRACK_STARTED = True
-CELERY_TIMEZONE = os.getenv("CELERY_TIMEZONE", os.getenv("TIME_ZONE", "Asia/Kuala_Lumpur"))
+# Core URLs
+CELERY_BROKER_URL = REDIS_URL_CELERY
+CELERY_RESULT_BACKEND = REDIS_URL_RESULTS
+
+# Robust startup & connections
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BROKER_HEARTBEAT = int(os.getenv("CELERY_BROKER_HEARTBEAT", "30"))
+CELERY_BROKER_POOL_LIMIT = int(os.getenv("CELERY_BROKER_POOL_LIMIT", "10"))
+
+# Redis transport options
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    # If a worker dies mid-task, message becomes visible again after this many seconds
+    "visibility_timeout": int(os.getenv("CELERY_REDIS_VISIBILITY_TIMEOUT", "3600")),
+    "fanout_prefix": True,
+    "fanout_patterns": True,
+}
+
+# Serialization & content
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 
-# Celery beat settings
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_QUEUES = (
+    Queue("default"),
+    Queue("memory"),
+)
+
+# Timezone / tracking
+CELERY_TIMEZONE = os.getenv("CELERY_TIMEZONE", os.getenv("TIME_ZONE", "Asia/Kuala_Lumpur"))
+CELERY_TASK_TRACK_STARTED = True
+
+# Delivery semantics / flow control
+CELERY_TASK_ACKS_LATE = os.getenv("CELERY_TASK_ACKS_LATE", "true").lower() in {"1","true","yes","on"}
+CELERY_WORKER_PREFETCH_MULTIPLIER = int(os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
+
+# Results hygiene (disable if you don't need results)
+CELERY_TASK_IGNORE_RESULT = os.getenv("CELERY_TASK_IGNORE_RESULT", "false").lower() in {"1","true","yes","on"}
+CELERY_RESULT_EXPIRES = int(os.getenv("CELERY_RESULT_EXPIRES", "3600"))
+
+# Optional hard limits (keep modest defaults; tune per workload)
+CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "900"))       # hard limit (s)
+CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("CELERY_TASK_SOFT_TIME_LIMIT", "840"))  # soft limit (s)
+
+# =============================================================================
+# Celery Beat schedule
+# =============================================================================
+
 CELERY_BEAT_SCHEDULE = {
-    # Run every hour at minute 30
     "memory.prune_idle_visitors.every_30_min": {
         "task": "memory.tasks.prune_idle_visitors",
-        "schedule": crontab(minute="*/30"),  # 00, 30, 60...
+        "schedule": crontab(minute="*/30"),
         "options": {"queue": "memory"},
-        "kwargs": {"minutes": 30},           # explicit retention window
+        "kwargs": {"minutes": 30},
     },
 }
 
@@ -237,16 +289,16 @@ CELERY_BEAT_SCHEDULE = {
 # =============================================================================
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.SessionAuthentication",
-    ],
-    "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.IsAuthenticated",
-    ],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 10,
+
+    # 👇 add this line
+    "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
 }
 
+# settings.py
 SPECTACULAR_SETTINGS = {
     "TITLE": "invatex API",
     "DESCRIPTION": "Welcome to invatex Agent Portal.",
@@ -254,11 +306,27 @@ SPECTACULAR_SETTINGS = {
     "SCHEMA_PATH_PREFIX": r"/api/",
     "COMPONENT_SPLIT_REQUEST": True,
     "COMPONENT_SPLIT_PATCH": True,
-    "SECURITY": [{"bearerAuth": []}],
+
+    # Use our Api-Key scheme globally
+    "SECURITY": [{"apiKeyAuth": []}],
+
     "SECURITY_SCHEMES": {
-        "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+        # Header-based API key: Authorization: Api-Key <key>
+        "apiKeyAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Enter exactly: `Api-Key YOUR_KEY_HERE`",
+        },
+        # keep bearer if you also use JWT elsewhere (optional)
+        # "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
     },
-    "SWAGGER_UI_SETTINGS": {"deepLinking": True, "defaultModelsExpandDepth": -1},
+
+    "SWAGGER_UI_SETTINGS": {
+        "deepLinking": True,
+        "defaultModelsExpandDepth": -1,
+        "persistAuthorization": True,  # <— Remember the key between page reloads
+    },
     "REDOC_SETTINGS": {"lazyRendering": True, "expandSingleSchemaPage": False},
     "CONTACT": {
         "name": "invatex AI Agent Team",
@@ -472,6 +540,12 @@ SIMPLEUI_CONFIG = {
                     'icon': 'fa fa-vial',
                     'url': '/api/test/',
                     'newTab': True
+                },
+                {
+                    "name": "Avatar Builder",
+                    "icon": "fa-solid fa-wand-magic-sparkles",
+                    "url": "/static/js/build.loader.js",
+                    "newTab": True,
                 }
             ]
         }
