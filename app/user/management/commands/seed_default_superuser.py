@@ -6,10 +6,10 @@ User = get_user_model()
 
 
 class Command(BaseCommand):
-    help = "Create a default superuser (admin@team.ai) if not already present."
+    help = "Create a default superuser (admin@invatex.tm8.ai) if not already present."
 
     def handle(self, *args, **options):
-        email = "admin@team.ai"
+        email = "admin@invatex.tm8.ai"
         password = "Team2025;#$:"
 
         with transaction.atomic():

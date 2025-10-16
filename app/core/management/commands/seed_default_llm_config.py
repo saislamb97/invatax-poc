@@ -21,8 +21,6 @@ class Command(BaseCommand):
                 llm_service="openai",
                 text_model="gpt-4o",
                 embed_model="text-embedding-3-small",
-                tts_service="gtts",
-                tts_model="gtts",
                 stt_service="openai",
                 stt_model="whisper-1",
                 is_active=True,

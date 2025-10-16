@@ -9,11 +9,11 @@ from django.conf import settings
 # ============================
 # DEFAULT AGENT WEBSITES
 # ============================
-BASE_URL = getattr(settings, "BASE_URL", getattr(settings, "BASE_URL", "http://127.0.0.1:8000")).rstrip("/")
+BASE_URL = getattr(settings, "BASE_URL", getattr(settings, "BASE_URL", "http://127.0.0.1:8002")).rstrip("/")
 
 DEFAULT_AGENT_WEBSITES: List[str] = [
-    "http://127.0.0.1:8000",
-    "http://localhost:8000",
+    "http://127.0.0.1:8002",
+    "http://localhost:8002",
     "http://127.0.0.1:3000",
     "http://localhost:3000",
     BASE_URL,
@@ -90,8 +90,10 @@ STT_MODELS: Dict[str, str] = {
     "whisper-1":              "OpenAI Whisper-1",
     "gpt-4o-transcribe":      "GPT-4o Transcribe",
     "gpt-4o-mini-transcribe": "GPT-4o Mini Transcribe",
-    "google-stt-v2":          "Google Cloud STT v2"
+    "google-stt-v2":          "Google Cloud STT v2",
+    "scribe_v1":               "ElevenLabs Scribe v1",
 }
+
 STT_MODEL_CHOICES: List[Tuple[str, str]] = sorted(STT_MODELS.items())
 
 
@@ -202,7 +204,7 @@ ELEVENLABS_VOICES: Dict[str, Dict[str, str]] = {
     "JBFqnCBsd6RMkjVDRZzb": {"label": "George",    "gender": "male"},
     "Xb7hH8MSUJpSbSDYk0k2": {"label": "Alice",     "gender": "female"},
     "IKne3meq5aSn9XLyUdCD": {"label": "Charlie",   "gender": "male"},
-    "SAz9YHcvj6GT2YYXdXww": {"label": "River",     "gender": "other"},
+    "SAz9YHcvj6GT2YYXdXww": {"label": "River",     "gender": "male"},
     "bIHbv24MWmeRgasZH58o": {"label": "Will",      "gender": "male"},
     "nPczCjzI2devNBz1zQrb": {"label": "Brian",     "gender": "male"},
     "9BWtsMINqrJLrRacOk9x": {"label": "Aria",      "gender": "female"},
@@ -215,6 +217,20 @@ ELEVENLABS_VOICES: Dict[str, Dict[str, str]] = {
     "XB0fDUnXU5powFXDhCwa": {"label": "Charlotte", "gender": "female"},
 }
 
+GOOGLE_VOICES = {
+    "en-GB-Chirp-HD-O":           {"label": "English (UK) Chirp HD O", "gender": "female"},
+    "en-GB-Chirp3-HD-Achird":     {"label": "English (UK) Chirp3 HD Achird", "gender": "male"},
+    "en-GB-Chirp3-HD-Algenib":    {"label": "English (UK) Chirp3 HD Algenib", "gender": "male"},
+    "en-GB-Chirp3-HD-Alnilam":    {"label": "English (UK) Chirp3 HD Alnilam", "gender": "male"},
+    "en-GB-Chirp3-HD-Aoede":      {"label": "English (UK) Chirp3 HD Aoede", "gender": "female"},
+    "en-GB-Chirp3-HD-Despina":    {"label": "English (UK) Chirp3 HD Despina", "gender": "female"},
+    "en-GB-Chirp3-HD-Erinome":    {"label": "English (UK) Chirp3 HD Erinome", "gender": "female"},
+    "en-GB-Chirp3-HD-Gacrux":     {"label": "English (UK) Chirp3 HD Gacrux", "gender": "female"},
+    "en-GB-Chirp3-HD-Puck":       {"label": "English (UK) Chirp3 HD Puck", "gender": "male"},
+    "en-GB-Chirp3-HD-Schedar":    {"label": "English (UK) Chirp3 HD Schedar", "gender": "male"},
+    "en-GB-Neural2-N":            {"label": "English (UK) Neural2 N", "gender": "female"},
+}
+
 
 # ============================
 # VOICE CHOICE HELPERS
@@ -225,4 +241,5 @@ ALL_VOICE_CHOICES = [
     ("gTTS", sorted([(f"gtts::{vid}",      meta["label"]) for vid, meta in GTTS_VOICES.items()], key=lambda x: x[1])),
     ("OpenAI", sorted([(f"openai::{vid}",  meta["label"]) for vid, meta in OPENAI_VOICES.items()], key=lambda x: x[1])),
     ("ElevenLabs", sorted([(f"elevenlabs::{vid}", meta["label"]) for vid, meta in ELEVENLABS_VOICES.items()], key=lambda x: x[1])),
+    ("Google", sorted([(f"google::{vid}", meta["label"]) for vid, meta in GOOGLE_VOICES.items()], key=lambda x: x[1])),
 ]

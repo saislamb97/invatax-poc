@@ -1,29 +1,17 @@
-# api/urls.py
-from django.urls import path, include
-from rest_framework import routers
-
-from .views import (
-    DashboardView,
-    AgentConnectView,
-    get_csrf_token,
-    test,
-    NotificationViewSet,
-)
+from django.urls import path
+from .views import AgentView, ApiUserView, VisitorView, testView
 
 app_name = "api"
 
-# ---- DRF routers ----
-router = routers.DefaultRouter()
-router.register(r"notify", NotificationViewSet, basename="notify")
-
-# ---- urlpatterns ----
 urlpatterns = [
-    # API endpoints (router)
-    path("", include(router.urls)),
+    path("test/", testView, name="test"),
 
-    # Custom views
-    path("agent-connect/", AgentConnectView.as_view(), name="agent-connect"),
-    path("csrf-token/", get_csrf_token, name="get-csrf-token"),
-    path("dashboard/", DashboardView.as_view(), name="dashboard"),
-    path("test/", test, name="test"),
+    # Agent detail (GET)
+    path("agent/<uuid:bot_id>/", AgentView.as_view(), name="agent-detail"),
+
+    # Create/Get ApiUser (POST body: external_user_id + bot_id)
+    path("user/", ApiUserView.as_view(), name="apiuser-create-or-get"),
+
+    # Visitor detail (GET by thread_id)
+    path("visitor/<str:thread_id>/", VisitorView.as_view(), name="visitor-detail"),
 ]

@@ -7,7 +7,7 @@ from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_openai import ChatOpenAI
 from typing import Dict, Tuple, List, Optional
 from core.selectors import get_llm_config
-from engine.selectors import get_retrieve_config
+from core.selectors import get_retrieve_config
 
 # -----------------------------
 # Config (RetrieveConfig with env fallbacks)

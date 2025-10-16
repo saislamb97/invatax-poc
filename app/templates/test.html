@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Django Chat — Test Console</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    .log { scrollbar-width: thin; }
+    textarea { resize: none; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono","Courier New", monospace; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+  <div class="mx-auto max-w-5xl p-4">
+    <header class="mb-4">
+      <h1 class="text-2xl font-semibold text-slate-900">Django Chat Console</h1>
+      <p class="text-slate-500 text-sm">
+        Test the <span class="mono">/ws/chat/</span> WebSocket and load Visitor history from <span class="mono">/api/visitors/&lt;thread_id&gt;/</span>.
+      </p>
+    </header>
+
+    <!-- Connection config -->
+    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mb-5">
+      <div class="grid gap-3 md:grid-cols-12">
+        <div class="md:col-span-4">
+          <label class="text-xs font-medium text-slate-600">Agent bot_id (UUID)</label>
+          <input id="botId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+        </div>
+        <div class="md:col-span-4">
+          <label class="text-xs font-medium text-slate-600">Visitor thread_id</label>
+          <input id="threadId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="user_ab12cd34ef56gh78">
+        </div>
+        <div class="md:col-span-2">
+          <label class="text-xs font-medium text-slate-600">Website language</label>
+          <select id="websiteLanguage" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500">
+            <option value="en" selected>English</option>
+            <option value="es">Spanish</option>
+            <option value="fr">French</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label class="text-xs font-medium text-slate-600">API Key (for history only)</label>
+          <input id="apiKey" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="Api-Key value">
+        </div>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-2 items-center justify-between">
+        <div class="flex gap-2 items-center">
+          <button id="connectBtn" class="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">Connect</button>
+          <button id="disconnectBtn" class="rounded-lg bg-slate-200 px-4 py-2 text-slate-800 hover:bg-slate-300" disabled>Disconnect</button>
+        </div>
+        <div class="flex gap-3 items-center text-sm">
+          <label class="inline-flex items-center gap-2 text-slate-700">
+            <input id="muteAudio" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+            <span>Mute audio (disable TTS)</span>
+          </label>
+          <span id="wsStatus" class="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
+            <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> disconnected
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mb-5">
+      <div class="flex justify-between mb-3">
+        <h2 class="text-sm font-medium text-slate-700">Visitor History</h2>
+        <div class="flex gap-2">
+          <button id="loadHistoryBtn" class="rounded bg-slate-800 px-3 py-1.5 text-white hover:bg-slate-900">Load</button>
+          <button id="prevPageBtn" class="rounded bg-slate-100 px-3 py-1.5 text-slate-700 hover:bg-slate-200" disabled>Prev</button>
+          <button id="nextPageBtn" class="rounded bg-slate-100 px-3 py-1.5 text-slate-700 hover:bg-slate-200" disabled>Next</button>
+        </div>
+      </div>
+      <div id="historyLog" class="log max-h-[250px] overflow-y-auto text-sm text-slate-700 whitespace-pre-wrap"></div>
+    </section>
+
+    <!-- Chat area -->
+    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 flex flex-col h-[60vh]">
+      <div id="chatLog" class="log flex-1 space-y-3 overflow-y-auto p-4"></div>
+      <form id="chatForm" class="flex gap-2 p-3 border-t">
+        <textarea id="chatInput" rows="1" class="flex-1 rounded-xl border border-slate-300 p-3 focus:ring-2 focus:ring-blue-500" placeholder="Type a message…"></textarea>
+        <button id="sendBtn" type="submit" class="rounded-xl bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" disabled>Send</button>
+      </form>
+    </section>
+  </div>
+
+  <audio id="audioPlayer" class="hidden"></audio>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const nowLocal = () => new Date().toLocaleString();
+
+    const setBadge = (connected) => {
+      const el = $('#wsStatus');
+      el.innerHTML = `<span class="h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-500'} inline-block"></span> ${connected ? 'connected' : 'disconnected'}`;
+      el.classList.toggle('bg-emerald-100', connected);
+      el.classList.toggle('bg-slate-200', !connected);
+    };
+
+    const appendMsg = (role, text, timings=null) => {
+      const log = $('#chatLog');
+      const div = document.createElement('div');
+      const side = role === 'user' ? 'justify-end' : role === 'agent' ? 'justify-start' : 'justify-center';
+      div.className = `flex ${side}`;
+      let html;
+      if (role === 'system') html = `<div class="text-xs italic text-slate-500">${text}</div>`;
+      else {
+        const bubble = role === 'user' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-900';
+        const label = role === 'user' ? 'You' : 'Agent';
+        html = `
+          <div class="max-w-[80%] rounded-2xl px-4 py-2 ${bubble} shadow-sm prose prose-sm">
+            <div class="text-[10px] opacity-70 mb-1">${label}</div>
+            <div class="markdown">${marked.parse(text || '')}</div>
+            ${timings ? `<div class="mt-2 text-[10px] text-slate-500">⏱ ${JSON.stringify(timings)}</div>` : ''}
+          </div>`;
+      }
+      div.innerHTML = html;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    };
+
+    // Audio helpers
+    const audioQueue=[], audioEl=$('#audioPlayer'); let playing=false;
+    function queueAudio(b64){ const blob=b64ToBlob(b64); const url=URL.createObjectURL(blob); audioQueue.push(url); playNextAudio(); }
+    function playNextAudio(){ if(playing||!audioQueue.length)return; playing=true; const url=audioQueue.shift(); audioEl.src=url;
+      audioEl.onended=()=>{URL.revokeObjectURL(url);playing=false;playNextAudio();};
+      audioEl.onerror=()=>{URL.revokeObjectURL(url);playing=false;playNextAudio();};
+      audioEl.play().catch(()=>{}); }
+    function b64ToBlob(b64,mime='audio/mpeg'){const bytes=atob(b64);const buf=new Uint8Array(bytes.length);for(let i=0;i<bytes.length;i++)buf[i]=bytes.charCodeAt(i);return new Blob([buf],{type:mime});}
+
+    // WebSocket
+    let ws=null;
+    function wsUrl(){
+      const proto=location.protocol==='https:'?'wss':'ws';
+      return `${proto}://${location.host}/ws/chat/?bot_id=${encodeURIComponent($('#botId').value)}&thread_id=${encodeURIComponent($('#threadId').value)}&website_language=${encodeURIComponent($('#websiteLanguage').value)}`;
+    }
+
+    function connectChat(){
+      const bot=$('#botId').value.trim(), thr=$('#threadId').value.trim();
+      if(!bot||!thr){alert('bot_id and thread_id required');return;}
+      ws=new WebSocket(wsUrl());
+      ws.onopen=()=>{setBadge(true); appendMsg('system','Connected.'); ws.send(JSON.stringify({type:'user_interacted'})); $('#sendBtn').disabled=false; $('#disconnectBtn').disabled=false;};
+      ws.onmessage=(evt)=>{
+        const msg=JSON.parse(evt.data||'{}');
+        switch(msg.type){
+          case 'welcome_text': appendMsg('agent', msg.text); break;
+          case 'text_query': appendMsg('user', msg.text); break;
+          case 'text_response': appendMsg('agent', msg.text); break;
+          case 'audio_response': if(!$('#muteAudio').checked && msg.audio) queueAudio(msg.audio); break;
+          case 'response_done': appendMsg('agent', msg.answer||'', msg.timings); break;
+          case 'stop_audio': audioQueue.length=0; audioEl.pause(); playing=false; appendMsg('system','Audio stopped.'); break;
+          case 'error': appendMsg('system','Error: '+(msg.message||'unknown')); break;
+        }
+      };
+      ws.onclose=()=>{setBadge(false); appendMsg('system','Disconnected.'); $('#sendBtn').disabled=true; $('#disconnectBtn').disabled=true;};
+      ws.onerror=()=>appendMsg('system','WebSocket error.');
+    }
+    function disconnectChat(){ if(ws){ws.close();ws=null;} }
+
+    // Visitor history
+    let nextPage=null, prevPage=null;
+    async function loadHistory(page=1){
+      const key=$('#apiKey').value.trim();
+      if(!key){appendMsg('system','API key required to load history');return;}
+      const thr=$('#threadId').value.trim();
+      if(!thr){appendMsg('system','thread_id required');return;}
+      const url=`${location.origin}/api/visitors/${thr}/?page=${page}&page_size=10`;
+      const res=await fetch(url,{headers:{Authorization:`Api-Key ${key}`}});
+      if(!res.ok){appendMsg('system',`History load failed: HTTP ${res.status}`);return;}
+      const data=await res.json();
+      const visitor=data.results?.[0]||data;
+      nextPage=data.next; prevPage=data.previous;
+      $('#nextPageBtn').disabled=!nextPage; $('#prevPageBtn').disabled=!prevPage;
+      const chats=(visitor.chats_page||visitor.chats||[]).slice().reverse();
+      $('#historyLog').innerHTML='';
+      chats.forEach(c=>{
+        $('#historyLog').innerHTML += `
+          <div class='mb-2'>
+            <b>${c.role||'user'}</b>: ${marked.parse(c.text||c.query||'')}
+            <span class='text-[10px] text-slate-400'>${c.created_at||''}</span>
+          </div>`;
+      });
+    }
+
+    // events
+    $('#connectBtn').onclick=(e)=>{e.preventDefault();connectChat();};
+    $('#disconnectBtn').onclick=(e)=>{e.preventDefault();disconnectChat();};
+    $('#loadHistoryBtn').onclick=(e)=>{e.preventDefault();loadHistory(1);};
+    $('#nextPageBtn').onclick=(e)=>{e.preventDefault();if(nextPage)loadHistory(nextPage);};
+    $('#prevPageBtn').onclick=(e)=>{e.preventDefault();if(prevPage)loadHistory(prevPage);};
+    $('#chatForm').onsubmit=(e)=>{
+      e.preventDefault();
+      if(!ws||ws.readyState!==1)return;
+      const text=$('#chatInput').value.trim();
+      if(!text)return;
+      ws.send(JSON.stringify({type:'text_query',text,local_time:nowLocal(),muteAudio:$('#muteAudio').checked}));
+      appendMsg('user',text);
+      $('#chatInput').value='';
+    };
+  </script>
+</body>
+</html>

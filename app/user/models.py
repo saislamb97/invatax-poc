@@ -1,7 +1,9 @@
 import os
 import uuid
+import secrets
 import logging
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from core.constants import COUNTRY_CHOICES
@@ -34,6 +36,17 @@ def create_unique_username(email):
         counter += 1
     return username
 
+# Default allowed websites
+def default_allowed_origins():
+    BASE_URL = getattr(settings, "BASE_URL", "http://localhost:8002")
+    return [
+        "http://127.0.0.1:8002",
+        "http://localhost:8002",
+        "http://127.0.0.1:3000",
+        "http://localhost:3000",
+        BASE_URL,
+    ]
+
 # =======================================
 # Custom User Manager
 # =======================================
@@ -45,7 +58,7 @@ class UserManager(BaseUserManager):
         if not email:
             raise ValueError("An email address is required.")
         email = self.normalize_email(email)
-        extra_fields.setdefault('is_active', True)
+        extra_fields.setdefault("is_active", True)
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -92,4 +105,47 @@ class User(AbstractUser):
     def save(self, *args, **kwargs):
         if not self.username:
             self.username = create_unique_username(self.email)
+        super().save(*args, **kwargs)
+
+# =======================================
+# API Client Model
+# =======================================
+
+class ApiClient(models.Model):
+    """
+    Represents an API client associated with a user.
+    Each client has an API key and allowed origins for domain-based access control.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="api_clients",
+        db_index=True,
+    )
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True, default="")
+    api_key = models.CharField(max_length=100, unique=True, editable=False, db_index=True)
+    allowed_origins = models.JSONField(default=default_allowed_origins, blank=True)
+    public_id = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "created_at"]),
+            models.Index(fields=["api_key"]),
+        ]
+        ordering = ["-created_at"]
+        verbose_name = "API Client"
+        verbose_name_plural = "API Clients"
+        unique_together = ("user", "name")
+
+    def __str__(self):
+        return f"ApiClient<{self.name}>"
+
+    def save(self, *args, **kwargs):
+        if not self.api_key:
+            self.api_key = secrets.token_urlsafe(32)
         super().save(*args, **kwargs)

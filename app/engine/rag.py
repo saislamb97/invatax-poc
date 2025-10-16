@@ -1,102 +1,97 @@
-# engine/rag.py
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
+import uuid
 from typing import Optional, Dict, Any
 
 from langgraph.graph import StateGraph
 
 from engine.nodes import (
     QAState,
-    n_agent_profile, n_embed, n_retrieve, n_rerank, n_assemble,
+    n_prepare_agent, n_retrieve_context,
     planner_node, executor_node, stream_answer, n_persist,
 )
 
 log = logging.getLogger(__name__)
 
+
 class Rag:
     """
-    Pipeline:
-      agent_profile -> embed -> retrieve -> rerank -> assemble
-      -> planner (auto tools) -> executor (run tools)
-      -> generate (stream) -> persist
+    RAG Pipeline:
+      prepare_agent -> retrieve_context
+      -> planner (tool reasoning) -> executor (tool runs)
+      -> generate (stream answer) -> persist (DB save)
     """
 
-    def __init__(self, *, queue: Optional[asyncio.Queue] = None, do_retrieval: bool = True, persist: bool = True):
+    def __init__(
+        self,
+        *,
+        queue: Optional[asyncio.Queue] = None,
+        do_retrieval: bool = True,
+        persist: bool = True,
+    ):
         self.queue = queue
         self._do_retrieval = do_retrieval
         self._persist = persist
         self._graph = None
 
-    # -------- Node wrappers (with timings) --------
-    async def _agent_profile(self, s: QAState) -> QAState:
-        # init timings + start
+    # ==========================================================
+    # Node Wrappers (with timings)
+    # ==========================================================
+
+    async def _prepare_agent(self, s: QAState) -> QAState:
         s.setdefault("timings", {})
         s["timings"]["start"] = time.perf_counter()
-
         t0 = time.perf_counter()
-        out = await n_agent_profile(s)
-        (out.setdefault("timings", {}))["agent_profile_ms"] = int((time.perf_counter() - t0) * 1000)
+        out = await n_prepare_agent(s)
+        out["timings"]["prepare_agent_ms"] = int((time.perf_counter() - t0) * 1000)
         return out
 
-    async def _embed(self, s: QAState) -> QAState:
-        t0 = time.perf_counter()
-        out = n_embed(s)
-        (out.setdefault("timings", {}))["embed_ms"] = int((time.perf_counter() - t0) * 1000)
-        return out
-
-    async def _retrieve_pack(self, s: QAState) -> QAState:
+    async def _retrieve_context(self, s: QAState) -> QAState:
         if not self._do_retrieval:
             s["candidates"], s["hits"], s["chat_hits"], s["context"] = [], [], [], ""
             return s
 
-        timings = s.setdefault("timings", {})
-
         t0 = time.perf_counter()
-        s = await n_retrieve(s)   # async retrieve (knowledge + chats)
-        timings["retrieve_ms"] = int((time.perf_counter() - t0) * 1000)
-
-        t1 = time.perf_counter()
-        s = n_rerank(s)
-        timings["rerank_ms"] = int((time.perf_counter() - t1) * 1000)
-
-        t2 = time.perf_counter()
-        s = n_assemble(s)
-        timings["assemble_ms"] = int((time.perf_counter() - t2) * 1000)
-
-        return s
+        out = await n_retrieve_context(s)
+        out["timings"]["retrieve_context_ms"] = int((time.perf_counter() - t0) * 1000)
+        return out
 
     async def _planner(self, s: QAState) -> QAState:
         t0 = time.perf_counter()
         out = await planner_node(s)
-        (out.setdefault("timings", {}))["planner_ms"] = int((time.perf_counter() - t0) * 1000)
+        out["timings"]["planner_ms"] = int((time.perf_counter() - t0) * 1000)
         return out
 
     async def _executor(self, s: QAState) -> QAState:
         t0 = time.perf_counter()
         out = await executor_node(s)
-        (out.setdefault("timings", {}))["executor_ms"] = int((time.perf_counter() - t0) * 1000)
+        out["timings"]["executor_ms"] = int((time.perf_counter() - t0) * 1000)
         return out
 
     async def _generate(self, s: QAState) -> QAState:
+        """
+        Stream answer to client as sentences are generated.
+        """
         async def _on_sentence(text: str):
             if self.queue:
                 await self.queue.put({"type": "text_response", "text": text, "sender": "AI"})
+
         t0 = time.perf_counter()
         out = await stream_answer(s, on_sentence=_on_sentence)
-        (out.setdefault("timings", {}))["generate_ms"] = int((time.perf_counter() - t0) * 1000)
+        out["timings"]["generate_ms"] = int((time.perf_counter() - t0) * 1000)
         return out
 
     async def _persist_node(self, s: QAState) -> QAState:
         """
-        Final node: write to DB (if enabled) and finalize timings.
+        Final node: persist chat + citations to DB, update total timings.
         """
         t0 = time.perf_counter()
         s.setdefault("timings", {})
 
-        # --- finalize total BEFORE persist so n_persist sees it ---
+        # Finalize total time before persist
         end_before = time.perf_counter()
         s["timings"]["end"] = end_before
         start = s["timings"].get("start", end_before)
@@ -106,55 +101,57 @@ class Rag:
             s["timings"]["persist_ms"] = 0
             return s
 
-        # ---- Do DB persist ----
         out = await n_persist(s)
-
-        # record persist duration (leave total_ms untouched)
-        out.setdefault("timings", {})
         out["timings"]["persist_ms"] = int((time.perf_counter() - t0) * 1000)
-
         return out
 
-    # -------- Graph wiring --------
+    # ==========================================================
+    # Graph Wiring
+    # ==========================================================
     def _build_graph(self):
-        g = StateGraph(QAState, configurable={"bot_id"})
-        g.add_node("agent_profile", self._agent_profile)
-        g.add_node("embed",         self._embed)
-        g.add_node("retrieve_pack", self._retrieve_pack)
-        g.add_node("planner",       self._planner)
-        g.add_node("executor",      self._executor)
-        g.add_node("generate",      self._generate)
-        g.add_node("persist",       self._persist_node)
+        """
+        Define the logical RAG flow:
+        prepare_agent -> retrieve_context -> planner -> executor -> generate -> persist
+        """
+        g = StateGraph(QAState, configurable={"thread_id"})
 
-        g.set_entry_point("agent_profile")
-        g.add_edge("agent_profile", "embed")
-        g.add_edge("embed",         "retrieve_pack")
-        g.add_edge("retrieve_pack", "planner")
-        g.add_edge("planner",       "executor")
-        g.add_edge("executor",      "generate")
-        g.add_edge("generate",      "persist")
+        g.add_node("prepare_agent", self._prepare_agent)
+        g.add_node("retrieve_context", self._retrieve_context)
+        g.add_node("planner", self._planner)
+        g.add_node("executor", self._executor)
+        g.add_node("generate", self._generate)
+        g.add_node("persist", self._persist_node)
+
+        g.set_entry_point("prepare_agent")
+        g.add_edge("prepare_agent", "retrieve_context")
+        g.add_edge("retrieve_context", "planner")
+        g.add_edge("planner", "executor")
+        g.add_edge("executor", "generate")
+        g.add_edge("generate", "persist")
         g.set_finish_point("persist")
 
         return g.compile()
 
-    # -------- Runner --------
+    # ==========================================================
+    # Runner
+    # ==========================================================
     async def run(
         self,
         *,
-        user_id: int,
-        agent_id: Optional[int],
         query: str,
-        visitor_id: Optional[str] = None,
-        bot_id: Optional[str] = None,
+        agent_id: int,
+        visitor_id: str,
     ) -> Dict[str, Any]:
+        """
+        Run the full RAG pipeline.
+        Returns answer + timing details.
+        """
         state: QAState = {
-            "user_id": user_id,
-            "agent_id": agent_id,
-            "bot_id": bot_id or None,
-            "visitor_id": visitor_id or "",
             "query": (query or "").strip(),
+            "agent_id": agent_id,
+            "visitor_id": visitor_id,
             "tool_names": [],
-            "timings": {},  # container exists from the start
+            "timings": {},
         }
 
         if self._graph is None:
@@ -162,15 +159,18 @@ class Rag:
 
         final_state: QAState = {}
 
+        # ✅ Generate a unique thread ID (visitor-specific session)
+        thread_id = f"{visitor_id}-{uuid.uuid4().hex[:8]}"
+
         try:
-            async for out in self._graph.astream(state, {"configurable": {"thread_id": visitor_id or ""}}):
+            async for out in self._graph.astream(state, {"configurable": {"thread_id": thread_id}}):
                 final_state = next(iter(out.values()), final_state)
         except asyncio.CancelledError:
             if self.queue:
-                await self.queue.put({"type": "cancel", "message": "Streaming was cancelled."})
+                await self.queue.put({"type": "cancel", "message": "Streaming cancelled."})
             raise
         except Exception:
-            log.exception("[Rag] execution error")
+            log.exception("[Rag] Execution error")
             if self.queue:
                 await self.queue.put({"type": "error", "message": "RAG execution failed."})
         finally:
@@ -180,6 +180,5 @@ class Rag:
 
         return {
             "answer": final_state.get("answer", "") or "No response generated.",
-            "visitor_id": final_state.get("visitor_id", visitor_id or ""),
-            "timings": final_state.get("timings", {}),  # contains per-stage + total_ms
+            "timings": final_state.get("timings", {}),
         }

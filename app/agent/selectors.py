@@ -17,7 +17,7 @@ def get_agent(bot_id: str | None = None, agent_id: int | None = None) -> Optiona
     if obj:
         return obj if obj.is_active else None
 
-    qs = Agent.objects.select_related("avatar", "voice", "user", "appearance")
+    qs = Agent.objects.select_related("avatar", "voice", "user")
     try:
         obj = qs.get(bot_id=bot_id, is_active=True) if bot_id else qs.get(id=agent_id, is_active=True)
         cache.set(f"agent:{obj.bot_id}", obj, timeout=CACHE_TTL)
@@ -33,9 +33,7 @@ def get_agents_by_user(user_id: int) -> List[Agent]:
     if lst is not None:
         return [a for a in lst if a.is_active]
 
-    qs: QuerySet[Agent] = Agent.objects.filter(user_id=user_id, is_active=True).select_related(
-        "avatar", "voice", "appearance"
-    )
+    qs: QuerySet[Agent] = Agent.objects.filter(user_id=user_id, is_active=True).select_related("avatar", "voice")
     lst = list(qs)
     cache.set(key, lst, timeout=CACHE_TTL)
     return lst

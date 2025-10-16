@@ -1,23 +1,24 @@
-# memory/tasks.py
 from __future__ import annotations
-
-import os
-import datetime
-import logging
-import hashlib
+import os, logging, hashlib
+from datetime import timedelta
 from pathlib import Path
+from typing import Generator
+from django.db.models.fields.files import FieldFile
+import tempfile
+import contextlib
 from typing import List, Dict, Any, Optional
 
 from celery import shared_task
 from django.conf import settings
+from django.utils import timezone
+from django.core.cache import cache
+from django.db.models import Count
 from elasticsearch_dsl.connections import connections
 from elasticsearch.helpers import bulk
-
 from langchain_openai import OpenAIEmbeddings
 
 from core.selectors import get_llm_config
-
-from .models import Knowledge, Chat
+from .models import Knowledge, Chat, Visitor
 from .documents import KnowledgeDocument, ChatDocument
 from .extract import extract_text, detect_mime
 from .structure import build_chunks
@@ -25,32 +26,31 @@ from .structure import build_chunks
 log = logging.getLogger(__name__)
 
 # -------------------------------------------------------------------
-# Embeddings (OpenAI via langchain_openai), resilient
+# Embedding setup (OpenAI)
 # -------------------------------------------------------------------
 try:
     _cfg = get_llm_config()
     _EMBED_MODEL = _cfg.embed_model if _cfg else os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small")
-    _EMBED_DIMS  = _cfg.embed_dims if (_cfg and getattr(_cfg, "embed_dims", None)) else int(os.getenv("OPENAI_EMBED_DIMS", "1536"))
-
+    _EMBED_DIMS = _cfg.embed_dims if (_cfg and getattr(_cfg, "embed_dims", None)) else int(os.getenv("OPENAI_EMBED_DIMS", "1536"))
     _emb = OpenAIEmbeddings(model=_EMBED_MODEL)
 
-    def _embed(q: str) -> List[float]:
+    def _embed(text: str) -> List[float]:
         try:
-            return _emb.embed_query(q or "")
+            return _emb.embed_query(text or "")
         except Exception:
             return [0.0] * _EMBED_DIMS
 except Exception:
     _EMBED_DIMS = int(os.getenv("OPENAI_EMBED_DIMS", "1536"))
 
-    def _embed(q: str) -> List[float]:
+    def _embed(text: str) -> List[float]:
         return [0.0] * _EMBED_DIMS
 
 
 # -------------------------------------------------------------------
-# ES config helpers (engine ESConfig with settings/env fallbacks)
+# Elasticsearch helpers
 # -------------------------------------------------------------------
 def _es():
-    """Return (and lazily configure) the default ES client."""
+    """Return default ES client, configuring if necessary."""
     try:
         return connections.get_connection("default")
     except Exception:
@@ -58,15 +58,10 @@ def _es():
         if isinstance(cfg, dict) and "default" in cfg:
             connections.configure(**cfg)
             return connections.get_connection("default")
-        raise RuntimeError(
-            "Elasticsearch 'default' connection is not configured. "
-            "Set ELASTICSEARCH_DSL in settings.py or register it at startup."
-        )
+        raise RuntimeError("Elasticsearch 'default' connection is not configured.")
+
+
 def _es_config() -> Dict[str, Any]:
-    """
-    Snapshot of ES runtime config strictly from Django settings (no DB/env).
-    Supports both `index_knowledge_chunks` and `index_chunks`.
-    """
     return {
         "index_chunks": getattr(settings, "ES_INDEX_KNOWLEDGE_CHUNKS", "knowledge_chunks"),
         "shards": int(getattr(settings, "ES_SHARDS", 1)),
@@ -74,30 +69,22 @@ def _es_config() -> Dict[str, Any]:
         "timeout": int(getattr(settings, "ES_REQUEST_TIMEOUT", 20)),
     }
 
+
 def _chunk_mapping(dims: int, shards: int, replicas: int) -> Dict[str, Any]:
-    """Build chunk index mapping using current embedding dims + ES topology."""
+    """Define ES mapping for knowledge chunks."""
     return {
-        "settings": {
-            "number_of_shards": shards,
-            "number_of_replicas": replicas,
-        },
+        "settings": {"number_of_shards": shards, "number_of_replicas": replicas},
         "mappings": {
             "properties": {
-                "chunk_id":     {"type": "keyword"},
+                "chunk_id": {"type": "keyword"},
                 "knowledge_id": {"type": "integer"},
-                "version":      {"type": "integer"},
-                "title":        {"type": "text"},
-                "content":      {"type": "text"},
-                "meta":         {"type": "object", "enabled": True},
-                "tenant":       {
-                    "properties": {
-                        "user_id":  {"type": "integer"},
-                        "agent_id": {"type": "integer"},
-                    }
-                },
-                "bot_id":       {"type": "keyword"},
-                "created_at":   {"type": "date"},
-                "embedding":    {
+                "agent_id": {"type": "integer"},
+                "version": {"type": "integer"},
+                "title": {"type": "text"},
+                "content": {"type": "text"},
+                "meta": {"type": "object", "enabled": True},
+                "created_at": {"type": "date"},
+                "embedding": {
                     "type": "dense_vector",
                     "dims": dims,
                     "index": True,
@@ -107,344 +94,270 @@ def _chunk_mapping(dims: int, shards: int, replicas: int) -> Dict[str, Any]:
         },
     }
 
-def _ensure_chunk_index(es, index_name: str, shards: int, replicas: int):
+
+def _ensure_chunk_index(es, name: str, shards: int, replicas: int):
+    """Create the chunk index if not existing."""
     try:
-        if not es.indices.exists(index=index_name):
-            body = _chunk_mapping(_EMBED_DIMS, shards, replicas)
-            es.indices.create(index=index_name, body=body)
+        if not es.indices.exists(index=name):
+            es.indices.create(index=name, body=_chunk_mapping(_EMBED_DIMS, shards, replicas))
     except Exception:
         log.exception("[chunks] ensure index failed")
 
 
 # -------------------------------------------------------------------
-# Meta sync helpers (DB -> ES documents)
+# Lightweight ES document sync
 # -------------------------------------------------------------------
-def _sync_knowledge_meta_now(knowledge_id: int) -> None:
-    """Best-effort enqueue of ES sync for Knowledge."""
-    try:
-        task_sync_knowledge_meta.delay(knowledge_id)
-    except Exception:
-        log.debug("enqueue knowledge meta sync failed (id=%s)", knowledge_id, exc_info=True)
-
-def _notify_success(user_id: int, title: str, chunks: int) -> None:
-    try:
-        from notify.producers import emit
-        emit(
-            user_id=user_id,
-            event="memory.chunks_indexed",
-            title="Knowledge indexed",
-            body=f"{chunks} chunks built for “{title}”",
-            level="success",
-            channels=["dashboard"],
-        )
-    except Exception:
-        log.debug("success emit failed", exc_info=True)
-
-def _notify_failure(user_id: int, title: str, body_extra: Optional[str] = None) -> None:
-    try:
-        from notify.producers import emit
-        msg = f"“{title}” could not be indexed"
-        if body_extra:
-            msg = f"{msg}: {body_extra}"
-        emit(
-            user_id=user_id,
-            event="memory.index_failed",
-            title="Indexing failed",
-            body=msg,
-            level="error",
-            channels=["dashboard", "email"],
-        )
-    except Exception:
-        log.debug("failure emit failed", exc_info=True)
-
-
 @shared_task
 def task_sync_knowledge_meta(knowledge_id: int, delete: bool = False) -> None:
+    """Sync or remove a lightweight KnowledgeDocument."""
     try:
+        doc = KnowledgeDocument()
         if delete:
             try:
-                KnowledgeDocument().get(id=knowledge_id).delete(ignore=404)
+                doc.get(id=knowledge_id).delete(ignore=404)
             except Exception:
                 pass
             return
 
-        qs = Knowledge.objects.filter(pk=knowledge_id)
+        qs = Knowledge.objects.filter(pk=knowledge_id).only(
+            "id", "agent_id", "title", "mime_type", "status", "meta", "created_at"
+        )
         if qs.exists():
-            KnowledgeDocument().update(qs)
+            doc.update(qs)
     except Exception:
         log.exception("[meta] knowledge sync failed id=%s", knowledge_id)
 
+
 @shared_task
 def task_sync_chat_meta(chat_id: int, delete: bool = False) -> None:
+    """Sync or remove a ChatDocument (summary only)."""
     try:
+        doc = ChatDocument()
         if delete:
             try:
-                ChatDocument().get(id=chat_id).delete(ignore=404)
+                doc.get(id=chat_id).delete(ignore=404)
             except Exception:
                 pass
             return
 
-        qs = Chat.objects.filter(pk=chat_id)
+        qs = Chat.objects.filter(pk=chat_id).only(
+            "id", "visitor_id", "query", "citations", "meta", "created_at"
+        )
         if qs.exists():
-            ChatDocument().update(qs)
+            doc.update(qs)
     except Exception:
         log.exception("[meta] chat sync failed id=%s", chat_id)
 
 
-# -------------------------------------------------------------------
-# Generic chunk field updater (no re-embedding)
-# -------------------------------------------------------------------
-@shared_task
-def task_update_chunk_fields(knowledge_id: int, fields: Dict[str, Any]) -> None:
+@contextlib.contextmanager
+def _local_path_for_filefield(ff: FieldFile) -> Generator[Path, None, None]:
     """
-    Update selected fields across all chunks for the current version.
-    Example fields: {"meta": {...}}, {"title": "..."} or both.
+    Yield a local filesystem path for a FileField that may live on non-local
+    storage (e.g., S3). If storage supports .path(), use it. Otherwise stream
+    to a temp file and yield its Path.
     """
-    k = Knowledge.objects.filter(pk=knowledge_id).only("id", "meta").first()
-    if not k:
-        return
-    es = _es()
-    if not es:
-        return
-
-    esrt = _es_config()
-    IDX_CHUNKS = esrt["index_chunks"]
-    meta = dict(k.meta or {})
-    version = int(meta.get("version", 0))
-
-    if not fields:
-        return
-
-    # Build painless script dynamically for provided fields
-    script_lines = []
-    params: Dict[str, Any] = {}
-    if "meta" in fields:
-        script_lines.append("ctx._source.meta = params.meta;")
-        params["meta"] = fields["meta"]
-    if "title" in fields:
-        script_lines.append("ctx._source.title = params.title;")
-        params["title"] = fields["title"]
-
-    if not script_lines:
-        return
-
+    # Try native .path() (FileSystemStorage)
     try:
-        es.update_by_query(
-            index=IDX_CHUNKS,
-            body={
-                "script": {
-                    "source": " ".join(script_lines),
-                    "lang": "painless",
-                    "params": params,
-                },
-                "query": {
-                    "bool": {
-                        "filter": [
-                            {"term": {"knowledge_id": knowledge_id}},
-                            {"term": {"version": version}},
-                        ]
-                    }
-                },
-            },
-            conflicts="proceed",
-            refresh=True,
-            request_timeout=esrt["timeout"],
-        )
-    except Exception:
-        log.exception("[chunks] update_by_query fields sync failed (knowledge_id=%s)", knowledge_id)
+        p = Path(ff.storage.path(ff.name))  # S3 will raise NotImplementedError
+        yield p
+        return
+    except (AttributeError, NotImplementedError):
+        pass
 
+    # Stream to a temporary local file for S3, etc.
+    tmp = tempfile.NamedTemporaryFile(delete=False)
+    try:
+        for chunk in ff.chunks():
+            tmp.write(chunk)
+        tmp.flush()
+        tmp.close()
+        yield Path(tmp.name)
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except Exception:
+            pass
 
 # -------------------------------------------------------------------
-# Chunk (re)build with atomic version swap
+# Chunk rebuild and embedding
 # -------------------------------------------------------------------
 @shared_task(bind=True, max_retries=2, acks_late=True)
 def task_rebuild_chunks(self, knowledge_id: int) -> None:
-    k = (
-        Knowledge.objects.filter(pk=knowledge_id)
-        .select_related("agent")
-        .first()
-    )
+    """Rebuild text chunks and embeddings for a Knowledge record."""
+    k = Knowledge.objects.filter(pk=knowledge_id).select_related("agent").first()
     if not k or not k.file:
         return
 
-    # Set processing (use update() to avoid signal loops)
     Knowledge.objects.filter(pk=k.pk).update(status="processing")
 
-    es = _es()
+    es, cfg = _es(), _es_config()
     if not es:
-        Knowledge.objects.filter(pk=k.pk).update(
-            status="failed",
-            meta={**(k.meta or {}), "error": "elasticsearch_unavailable"},
-        )
-        _sync_knowledge_meta_now(k.pk)
-        _notify_failure(k.user_id, k.title or (k.file.name if k.file else f"Knowledge#{k.pk}"), "Elasticsearch unavailable")
-        return {"error": "elasticsearch_unavailable"}
-
-    esrt = _es_config()
-    IDX_CHUNKS = esrt["index_chunks"]
-    _ensure_chunk_index(es, IDX_CHUNKS, esrt["shards"], esrt["replicas"])
-
-    current_ver = int((k.meta or {}).get("version", 0))
-    next_ver = current_ver + 1
-
-    path = k.file.path
-    p = Path(path)
-
-    # normalize metadata first
-    if not k.mime_type:
-        try:
-            k.mime_type = detect_mime(path)
-            Knowledge.objects.filter(pk=k.pk).update(mime_type=k.mime_type)
-        except Exception:
-            k.mime_type = k.mime_type or "application/octet-stream"
-
-    title = k.title or p.name
-
-    # ---- Extract full text once (for both BM25 content + chunking) ----
-    try:
-        full_text = extract_text(path, k.mime_type)
-    except Exception:
-        full_text = ""
-
-    if not full_text.strip():
-        Knowledge.objects.filter(pk=k.pk).update(
-            status="failed",
-            title=title,
-            mime_type=k.mime_type,
-            meta={**(k.meta or {}), "error": "empty_content"},
-        )
-        _sync_knowledge_meta_now(k.pk)
-        _notify_failure(k.user_id, title, "empty content")
+        Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={"error": "es_unavailable"})
+        task_sync_knowledge_meta.delay(k.pk)
         return
 
-    # Base/meta carried forward
-    base_meta = dict(k.meta or {})
+    _ensure_chunk_index(es, cfg["index_chunks"], cfg["shards"], cfg["replicas"])
 
-    # Extra, useful meta (file stats + identity + status)
-    def _sha256(file_path: str) -> Optional[str]:
+    # Work with a local path regardless of storage backend
+    with _local_path_for_filefield(k.file) as path:
+        if not path.exists():
+            Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={"error": "file_missing"})
+            task_sync_knowledge_meta.delay(k.pk)
+            return
+
+        title = k.title or path.name
+
+        # Detect and extract text
+        if not k.mime_type:
+            try:
+                k.mime_type = detect_mime(path)
+                Knowledge.objects.filter(pk=k.pk).update(mime_type=k.mime_type)
+            except Exception:
+                k.mime_type = "application/octet-stream"
+
         try:
-            h = hashlib.sha256()
-            with open(file_path, "rb") as f:
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                    h.update(chunk)
-            return h.hexdigest()
+            text = extract_text(path, k.mime_type)
         except Exception:
-            return None
+            text = ""
 
-    file_size = None
-    try:
-        file_size = p.stat().st_size
-    except Exception:
-        pass
+        if not text.strip():
+            Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={"error": "empty_content"})
+            task_sync_knowledge_meta.delay(k.pk)
+            return
 
-    now_iso = datetime.datetime.utcnow().isoformat() + "Z"
-    bot = str(k.agent.bot_id) if k.agent and k.agent.bot_id else None
+        # Save content to DB (not to ES)
+        Knowledge.objects.filter(pk=k.pk).update(content=text)
 
-    # Store full text + refresh DB meta (without syncing to ES yet)
-    Knowledge.objects.filter(pk=k.pk).update(
-        title=title,
-        mime_type=k.mime_type,
-        content=full_text,  # store full text in DB for BM25/QA fallback
-        meta=base_meta,
-    )
-    _sync_knowledge_meta_now(k.pk)
+        # Compute metadata
+        def _sha256(fpath: str) -> Optional[str]:
+            try:
+                h = hashlib.sha256()
+                with open(fpath, "rb") as f:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                        h.update(chunk)
+                return h.hexdigest()
+            except Exception:
+                return None
 
-    # ---- Structure → chunks ----
-    parts = build_chunks(full_text, doc_title=title, max_len=300, overlap=120)
-    if not parts:
-        Knowledge.objects.filter(pk=k.pk).update(
-            status="failed",
-            meta={**base_meta, "error": "no_chunks"},
-        )
-        _sync_knowledge_meta_now(k.pk)
-        _notify_failure(k.user_id, title, "no chunks produced")
-        return
+        file_size = path.stat().st_size if path.exists() else None
+        now = timezone.now().isoformat()
 
-    # Build final_meta BEFORE indexing chunks so chunks carry it too
-    final_meta: Dict[str, Any] = {
-        **base_meta,
-        "version": next_ver,
-        "chunks": len(parts),
-        "status": "indexed",
-        "title": title,
-        "file_name": p.name,
-        "file_ext": (p.suffix.lower().lstrip(".") if p.suffix else ""),
-        "mime_type": k.mime_type,
-        "file_size_bytes": file_size,
-        "file_sha256": _sha256(path),
-        "bot_id": bot,
-        "ingested_at": now_iso,
-        "source": "upload",
-    }
+        meta = {
+            **(k.meta or {}),
+            "version": int((k.meta or {}).get("version", 0)) + 1,
+            "file_name": path.name,
+            "file_size_bytes": file_size,
+            "file_sha256": _sha256(str(path)),
+            "mime_type": k.mime_type,
+            "indexed_at": now,
+        }
 
-    actions = []
-    for i, c in enumerate(parts):
-        cid = f"{k.pk}:v{next_ver}:{i:06d}"
-        content = c.get("content") or ""
+        # Chunking
+        chunks = build_chunks(text, doc_title=title, max_len=300, overlap=120)
+        if not chunks:
+            Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={**meta, "error": "no_chunks"})
+            task_sync_knowledge_meta.delay(k.pk)
+            return
 
-        actions.append(
+        version = meta["version"]
+        actions = [
             {
                 "_op_type": "index",
-                "_index": IDX_CHUNKS,
-                "_id": cid,
+                "_index": cfg["index_chunks"],
+                "_id": f"{k.pk}:v{version}:{i:06d}",
                 "_source": {
-                    "chunk_id": cid,
+                    "chunk_id": f"{k.pk}:v{version}:{i:06d}",
                     "knowledge_id": k.pk,
-                    "version": next_ver,
+                    "agent_id": k.agent_id,
+                    "version": version,
                     "title": c.get("title") or title,
-                    "content": content,
-                    "meta": final_meta,  # important: chunks carry final meta
-                    "tenant": {
-                        "user_id": k.user_id,
-                        "agent_id": k.agent_id or 0,
-                    },
-                    "bot_id": bot,
-                    "created_at": now_iso,
-                    "embedding": _embed(content),
+                    "content": c.get("content") or "",
+                    "meta": meta,
+                    "created_at": now,
+                    "embedding": _embed(c.get("content") or ""),
                 },
             }
-        )
+            for i, c in enumerate(chunks)
+        ]
 
+        try:
+            bulk(es, actions, request_timeout=cfg["timeout"])
+        except Exception:
+            Knowledge.objects.filter(pk=k.pk).update(status="failed", meta={**meta, "error": "bulk_failed"})
+            task_sync_knowledge_meta.delay(k.pk)
+            return
+
+    # Mark as indexed
+    Knowledge.objects.filter(pk=k.pk).update(status="indexed", meta=meta)
+    task_sync_knowledge_meta.delay(k.pk)
+
+# -------------------------------------------------------------------
+# Janitor: prune idle Visitors (default 30 minutes)
+# -------------------------------------------------------------------
+LOCK_KEY_PRUNE       = "memory:prune_idle_visitors:lock"
+COOLDOWN_KEY_PRUNE   = "memory:prune_idle_visitors:recent"
+LOCK_EXPIRE_S_PRUNE  = 30
+COOLDOWN_SECONDS_PRUNE = 30
+
+def _acquire_lock(key: str, ttl: int) -> bool:
     try:
-        bulk(
-            es,
-            actions,
-            request_timeout=esrt["timeout"],
-        )
+        return cache.add(key, True, timeout=ttl)  # atomic in most backends
     except Exception:
-        log.exception("[chunks] bulk index failed (knowledge_id=%s)", k.pk)
-        Knowledge.objects.filter(pk=k.pk).update(
-            status="failed",
-            meta={**final_meta, "status": "failed", "error": "bulk_index_failed"},
-        )
-        _sync_knowledge_meta_now(k.pk)
-        _notify_failure(k.user_id, title, "bulk index failed")
+        log.exception("[memory] lock acquire error; proceeding without lock")
+        return True
+
+def _cooldown_ok(key: str, cooldown_s: int) -> bool:
+    try:
+        if cache.get(key):
+            return False
+        cache.set(key, True, timeout=cooldown_s)
+        return True
+    except Exception:
+        return True
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=10, ignore_result=True)
+def prune_idle_visitors(self, minutes: int = 30) -> None:
+    """
+    Delete visitors that have *no chats at all* and are older than `minutes`.
+    If you want 'inactive regardless of having chats', switch to updated_at__lt=cutoff.
+    """
+    if not _cooldown_ok(COOLDOWN_KEY_PRUNE, COOLDOWN_SECONDS_PRUNE):
+        log.info("[memory] prune_idle_visitors skipped: recent run")
+        return
+    if not _acquire_lock(LOCK_KEY_PRUNE, LOCK_EXPIRE_S_PRUNE):
+        log.info("[memory] prune_idle_visitors skipped: already running")
         return
 
-    # ---- Delete old version (best-effort) ----
     try:
-        if current_ver > 0:
-            es.delete_by_query(
-                index=IDX_CHUNKS,
-                body={
-                    "query": {
-                        "bool": {
-                            "must": [
-                                {"term": {"knowledge_id": k.pk}},
-                                {"term": {"version": current_ver}},
-                            ]
-                        }
-                    }
-                },
-                refresh=True,
-                conflicts="proceed",
-                request_timeout=esrt["timeout"],
-            )
-    except Exception:
-        log.debug("old-version delete failed (likely first build)", exc_info=True)
+        cutoff = timezone.now() - timedelta(minutes=minutes)
+        qs = (
+            Visitor.objects
+            .filter(created_at__lt=cutoff)
+            .annotate(num_chats=Count("chats"))
+            .filter(num_chats=0)
+        )
+        deleted, _ = qs.delete()
+        log.info("[memory] prune_idle_visitors: minutes=%s, deleted=%s", minutes, deleted)
+    except Exception as e:
+        log.exception("[memory] prune_idle_visitors failed: %s", e)
+    finally:
+        cache.delete(LOCK_KEY_PRUNE)
 
-    # Finalize status/meta in DB, then sync ES ONCE so meta/status are fresh.
-    Knowledge.objects.filter(pk=k.pk).update(status="indexed", meta=final_meta)
-    _sync_knowledge_meta_now(k.pk)
 
-    _notify_success(k.user_id, title, len(parts))
+def trigger_prune_idle_visitors(*, force: bool = False, minutes: int = 30) -> bool:
+    if not force and not _cooldown_ok(COOLDOWN_KEY_PRUNE, COOLDOWN_SECONDS_PRUNE):
+        log.info("[memory] trigger_prune_idle_visitors skipped: recent run")
+        return False
+    if not _acquire_lock(LOCK_KEY_PRUNE, LOCK_EXPIRE_S_PRUNE):
+        log.info("[memory] trigger_prune_idle_visitors skipped: already running")
+        return False
+    try:
+        prune_idle_visitors.delay(minutes=minutes)
+        log.info("[memory] dispatched prune_idle_visitors(minutes=%s)", minutes)
+        return True
+    except Exception as e:
+        log.exception("[memory] failed to enqueue prune_idle_visitors: %s", e)
+        return False
+    finally:
+        cache.delete(LOCK_KEY_PRUNE)

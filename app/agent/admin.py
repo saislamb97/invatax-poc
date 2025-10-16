@@ -2,8 +2,8 @@ from django import forms
 from django.contrib import admin, messages
 from django.utils.html import format_html, mark_safe
 
-from .models import Voice, Avatar, Agent, AgentAppearance
-from mcp.tools.choices import AGENT_TOOL_CHOICES
+from .models import Voice, Avatar, Agent
+from engine.choices import AGENT_TOOL_CHOICES
 
 
 # =========================
@@ -82,54 +82,27 @@ class AvatarAdmin(admin.ModelAdmin):
     bulk_resave.short_description = "💾 Bulk Save Selected"
 
 
-# =========== APPEARANCE INLINE ===========
-class AgentAppearanceInline(admin.StackedInline):
-    model = AgentAppearance
-    can_delete = False
-    fk_name = "agent"
-    fieldsets = (
-        ("Media", {"fields": ("thumbnail", "selected_thumbnail", "desktop", "mobile")}),
-        ("Theme", {
-            "fields": (
-                "header_bg", "header_text",
-                "agent_bubble", "agent_text",
-                "user_bubble", "user_text",
-                "toggles",
-            ),
-            "classes": ("collapse",),
-        }),
-    )
-    readonly_fields = ()
-    extra = 0
-
-
 # =========== AGENT ===========
 @admin.register(Agent)
 class AgentAdmin(admin.ModelAdmin):
     form = AgentAdminForm
-    inlines = [AgentAppearanceInline]
 
     actions = ["activate_selected", "deactivate_selected", "bulk_resave"]
     list_display = ("name", "user", "avatar", "voice", "is_active", "bot_id", "created_at", "preview")
     search_fields = ("name", "bot_id", "user__username")
     list_filter = ("is_active", "user", "created_at")
-    readonly_fields = ("bot_id", "created_at", "updated_at", "preview")
+    readonly_fields = ("created_at", "updated_at", "preview")
 
     fieldsets = (
         ("Identity", {"fields": ("user", "name", "company", "bot_id", "is_active")}),
-        ("Associations", {"fields": ("avatar", "voice")}),
+        ("Associations", {"fields": ("avatar", "voice", "thumbnail")}),
         ("Behavior", {"fields": ("welcome", "role", "persona", "prompt")}),
-        ("Tools & Websites", {"fields": ("tools", "websites")}),
+        ("Tools & Websites", {"fields": ("max_tokens", "tools", "websites")}),
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
 
     def preview(self, obj):
-        if hasattr(obj, "appearance"):
-            img = obj.appearance.desktop or obj.appearance.mobile or obj.appearance.thumbnail
-        else:
-            img = obj.avatar and obj.avatar.thumbnail
-        if not img:
-            return "—"
+        img = getattr(obj, "thumbnail", None) or getattr(getattr(obj, "avatar", None), "thumbnail", None)
         url = getattr(img, "url", None)
         return format_html('<img src="{}" style="max-height:80px;border-radius:10px;" />', url) if url else "—"
     preview.short_description = "Preview"
@@ -149,41 +122,3 @@ class AgentAdmin(admin.ModelAdmin):
             obj.save()
         self.message_user(request, f"💾 Re-saved {queryset.count()} Agent(s).", level=messages.SUCCESS)
     bulk_resave.short_description = "💾 Bulk Save Selected"
-
-
-# =========== AGENT APPEARANCE (standalone) ===========
-@admin.register(AgentAppearance)
-class AgentAppearanceAdmin(admin.ModelAdmin):
-    """
-    Standalone admin for browsing/editing appearances directly.
-    """
-    list_display = (
-        "agent",
-        "selected_thumbnail",
-        "header_text",
-        "agent_bubble",
-        "user_bubble",
-        "updated_preview",
-    )
-    list_select_related = ("agent",)
-    search_fields = ("agent__name", "agent__bot_id")
-    list_filter = ()
-    fieldsets = (
-        ("Agent", {"fields": ("agent",)}),
-        ("Media", {"fields": ("thumbnail", "selected_thumbnail", "desktop", "mobile")}),
-        ("Theme", {
-            "fields": (
-                "header_bg", "header_text",
-                "agent_bubble", "agent_text",
-                "user_bubble", "user_text",
-                "toggles",
-            )
-        }),
-    )
-
-    def updated_preview(self, obj):
-        img = obj.desktop or obj.mobile or obj.thumbnail
-        if not img:
-            return "—"
-        return format_html('<img src="{}" style="max-height:60px;border-radius:8px;" />', img.url)
-    updated_preview.short_description = "Preview"

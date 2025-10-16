@@ -1,0 +1,16 @@
+[Unit]
+Description=invatex AI System
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/invatex
+ExecStart=/home/invatex/runner.sh
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

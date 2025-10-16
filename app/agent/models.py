@@ -7,18 +7,13 @@ from typing import Optional
 from django.core.exceptions import ValidationError
 from django.conf import settings
 from django.core.cache import cache
-from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 
 from agent.utils import (
-    agent_desktop_upload_path,
-    agent_mobile_upload_path,
     agent_upload_path,
     avatar_upload_path,
     voice_upload_path,
-    default_selected_thumbnail,
-    default_headerbg,
 )
 from core.constants import (
     SERVICE_CHOICES,
@@ -27,18 +22,12 @@ from core.constants import (
     ALL_VOICE_CHOICES,
     default_agent_websites,
 )
-from mcp.tools.choices import AGENT_TOOL_CHOICES, default_agent_tools
+from engine.choices import AGENT_TOOL_CHOICES, default_agent_tools
 from user.models import User
 
 logger = logging.getLogger(__name__)
 CACHE_TTL = int(getattr(settings, "CACHE_TTL", 600))
 
-def validate_tools(value):
-    """Ensure each tool is one of the allowed choices."""
-    valid_choices = [c[0] for c in AGENT_TOOL_CHOICES]
-    invalid = [v for v in value if v not in valid_choices]
-    if invalid:
-        raise ValidationError(f"Invalid tools: {', '.join(invalid)}")
 
 # -----------------------------
 # Cache helper
@@ -94,6 +83,7 @@ class Voice(CacheMixin, models.Model):
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
+        ordering = ["created_at", "pk"] 
         indexes = [models.Index(fields=["service", "gender"])]
         verbose_name = "Voice"
         verbose_name_plural = "Voices"
@@ -150,13 +140,14 @@ class Agent(CacheMixin, models.Model):
     persona = models.TextField(max_length=500, blank=True)
     role = models.TextField(max_length=500, blank=True)
     prompt = models.TextField(max_length=1000, blank=True)
+    max_tokens = models.IntegerField(default=300)
+    thumbnail = models.ImageField(upload_to=agent_upload_path, max_length=250, blank=True, null=True)
 
-    # ✅ tools & websites — now MySQL compatible
+    # tools & websites (MySQL-friendly)
     tools = models.JSONField(
         default=default_agent_tools,
         blank=True,
-        validators=[validate_tools],
-        help_text="List of tool identifiers from AGENT_TOOL_CHOICES.",
+        help_text="List of enabled tools for the agent (JSON array).",
     )
     websites = models.JSONField(default=default_agent_websites, blank=True)
 
@@ -194,56 +185,3 @@ class Agent(CacheMixin, models.Model):
         # call clean before save to enforce rule
         self.clean()
         return super().save(*args, **kwargs)
-
-# -----------------------------
-# AgentAppearance
-# -----------------------------
-HEX_COLOR = RegexValidator(
-    regex=r"^#[0-9A-Fa-f]{6}$",
-    message="Must be a hex color like #aabbcc.",
-)
-
-AGENT_TOGGLE_KEYS = ("attachment", "brandinglogo", "minimizeview", "showemoji")
-
-def default_agent_toggles():
-    return {k: True for k in AGENT_TOGGLE_KEYS}
-
-class AgentAppearance(models.Model):
-    agent = models.OneToOneField(Agent, on_delete=models.CASCADE, related_name="appearance")
-
-    # media
-    thumbnail = models.ImageField(upload_to=agent_upload_path, max_length=250, blank=True, null=True)
-    selected_thumbnail = models.CharField(max_length=255, blank=True, default=default_selected_thumbnail)
-    desktop = models.ImageField(upload_to=agent_desktop_upload_path, blank=True, null=True)
-    mobile = models.ImageField(upload_to=agent_mobile_upload_path, blank=True, null=True)
-
-    # theme
-    header_bg = models.JSONField(default=default_headerbg)
-    header_text = models.CharField(max_length=7, validators=[HEX_COLOR], default="#f9fafb")
-    agent_bubble = models.CharField(max_length=7, validators=[HEX_COLOR], default="#3b82f6")
-    user_bubble = models.CharField(max_length=7, validators=[HEX_COLOR], default="#3b82f6")
-    agent_text = models.CharField(max_length=7, validators=[HEX_COLOR], default="#f9fafb")
-    user_text = models.CharField(max_length=7, validators=[HEX_COLOR], default="#111827")
-
-    toggles = models.JSONField(default=default_agent_toggles, blank=True)
-
-    def __str__(self) -> str:
-        return f"Appearance for {self.agent.name}"
-
-    @property
-    def header_css(self) -> str:
-        """Convenience: compute CSS gradient/solid from header_bg JSON."""
-        try:
-            style = self.header_bg or {}
-            if style.get("mode") == "gradient":
-                g = style.get("gradient", {}) or {}
-                gtype = (g.get("type") or "linear").lower()
-                angle = g.get("angle", 90)
-                stops = g.get("stops") or []
-                stops_str = ", ".join(
-                    f"{s.get('color','#3b82f6')} {int(s.get('pos',0))}%" for s in stops
-                )
-                return f"conic-gradient({stops_str})" if gtype == "conic" else f"linear-gradient({angle}deg, {stops_str})"
-            return style.get("solid") or "#3b82f6"
-        except Exception:
-            return "#3b82f6"

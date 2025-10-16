@@ -1,16 +1,13 @@
-# memory/documents.py
 from __future__ import annotations
-
 from django.conf import settings
 from django_elasticsearch_dsl import Document, Index, fields
 from django_elasticsearch_dsl.registries import registry
-
 from .models import Knowledge, Chat
 
 
-# ==============================
-# ES config resolver (settings/env only, no DB)
-# ==============================
+# ---------------------------------------------------------------------
+# Elasticsearch config (from settings/env)
+# ---------------------------------------------------------------------
 def _es_config():
     return {
         "shards": int(getattr(settings, "ES_SHARDS", 1)),
@@ -23,7 +20,10 @@ def _es_config():
 
 _cfg = _es_config()
 
+
+# ---------------------------------------------------------------------
 # Indices
+# ---------------------------------------------------------------------
 knowledge_idx = Index(_cfg["idx_knowledge"])
 knowledge_idx.settings(
     number_of_shards=_cfg["shards"],
@@ -39,23 +39,18 @@ chat_idx.settings(
 )
 
 
-# --------------------------------------------------------------------
-# KnowledgeDocument
-# --------------------------------------------------------------------
+# ---------------------------------------------------------------------
+# KnowledgeDocument (retrieved via agent_id)
+# ---------------------------------------------------------------------
 @registry.register_document
 class KnowledgeDocument(Document):
-    tenant = fields.ObjectField(properties={
-        "user_id": fields.IntegerField(),
-        "agent_id": fields.IntegerField(),
-    })
+    """Lightweight mirror of Knowledge metadata (no raw content)."""
 
-    bot_id = fields.KeywordField()
-
-    title = fields.TextField(fields={"raw": fields.KeywordField(ignore_above=256)})
+    agent_id = fields.IntegerField()
+    title = fields.TextField()
     mime_type = fields.KeywordField()
     status = fields.KeywordField()
     meta = fields.ObjectField()
-    content = fields.TextField()
     created_at = fields.DateField()
 
     class Index:
@@ -66,42 +61,22 @@ class KnowledgeDocument(Document):
         model = Knowledge
         queryset_pagination = 500
 
-    # ---- preparers ----
-    def prepare_tenant(self, instance: Knowledge):
-        return {"user_id": instance.user_id, "agent_id": instance.agent_id or 0}
-
-    def prepare_bot_id(self, instance: Knowledge):
-        ag = getattr(instance, "agent", None)
-        return str(ag.bot_id) if ag and getattr(ag, "bot_id", None) else None
-
-    def prepare_content(self, instance: Knowledge) -> str:
-        return instance.content or ""
+    def prepare_agent_id(self, instance: Knowledge):
+        return instance.agent_id
 
 
-# --------------------------------------------------------------------
-# ChatDocument
-# --------------------------------------------------------------------
+# ---------------------------------------------------------------------
+# ChatDocument (retrieved via visitor_id)
+# ---------------------------------------------------------------------
 @registry.register_document
 class ChatDocument(Document):
-    """
-    Mirrors Chat rows for history search/analytics.
-    Ensures `visitor_id` and `bot_id` are keyword fields for fast filters/aggregations.
-    """
+    """Chat summary for search/analysis (no full answer)."""
 
-    tenant = fields.ObjectField(properties={
-        "user_id": fields.IntegerField(),
-        "agent_id": fields.IntegerField(),
-    })
-
-    visitor_id = fields.KeywordField()
-    bot_id = fields.KeywordField()
-
-    query = fields.TextField(fields={"raw": fields.KeywordField(ignore_above=512)})
-    answer = fields.TextField(fields={"raw": fields.KeywordField(ignore_above=2048)})
-
+    visitor_id = fields.IntegerField()
+    query = fields.TextField()
+    answer = fields.TextField()
     citations = fields.ObjectField(multi=True)
     meta = fields.ObjectField()
-
     created_at = fields.DateField()
 
     class Index:
@@ -112,13 +87,8 @@ class ChatDocument(Document):
         model = Chat
         queryset_pagination = 500
 
-    # ---- preparers ----
-    def prepare_tenant(self, instance: Chat):
-        return {"user_id": instance.user_id, "agent_id": instance.agent_id or 0}
-
-    def prepare_bot_id(self, instance: Chat):
-        ag = getattr(instance, "agent", None)
-        return str(ag.bot_id) if ag and getattr(ag, "bot_id", None) else None
+    def prepare_visitor_id(self, instance: Chat):
+        return instance.visitor_id
 
     def prepare_citations(self, instance: Chat):
         data = instance.citations or []

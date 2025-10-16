@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 # --- Python venv setup ---
 if [ ! -d "venv" ]; then
   echo "📦 Creating virtual environment..."
-  python3 -m venv venv
+  python3.12 -m venv venv
   source venv/bin/activate
   echo "📥 Installing requirements..."
   pip install --upgrade pip
@@ -24,7 +24,7 @@ fi
 # pip freeze > requirements.txt
 
 # Kill old processes on common ports
-for port in 8002 5555; do
+for port in 8002 5556; do
   pid=$(lsof -ti:$port || true)
   [[ -n "$pid" ]] && kill -9 "$pid" || true
 done
@@ -51,27 +51,19 @@ else
   echo "❌ Elasticsearch not running on :9200"; exit 1
 fi
 
-# --- Kafka ---
-if nc -z 127.0.0.1 9092; then
-  echo "✅ Kafka is running."
-else
-  echo "❌ Kafka not running on :9092"; exit 1
-fi
-
 # --- Django setup ---
 echo "📦 Running Django setup..."
 cd app
-python manage.py makemigrations --noinput
-python manage.py migrate --noinput || { echo "❌ Migration failed"; exit 1; }
-python manage.py collectstatic --noinput
+python3.12 manage.py makemigrations --noinput
+python3.12 manage.py migrate --noinput || { echo "❌ Migration failed"; exit 1; }
+python3.12 manage.py collectstatic --noinput
 
 # --- Bootstrap defaults ---
 echo "🗝️ Seeding defaults..."
-python manage.py seed_default_superuser || true
-python manage.py fix_agent_appearance || true
-python manage.py seed_default_voice || true
-python manage.py seed_default_llm_config || true
-python manage.py seed_default_retrieve_config || true
+python3.12 manage.py seed_default_superuser || true
+python3.12 manage.py seed_default_voice || true
+python3.12 manage.py seed_default_llm_config || true
+python3.12 manage.py seed_default_retrieve_config || true
 cd ..
 
 echo "🚀 Starting services..."
@@ -88,7 +80,7 @@ echo "✅ Django is ready."
 # Rebuild search index
 cd app
 echo "🔍 Rebuilding search index..."
-python manage.py search_index --rebuild -f || {
+python3.12 manage.py search_index --rebuild -f || {
   echo "❌ search_index failed"; kill -9 $HONCHO_PID; exit 1;
 }
 cd ..
