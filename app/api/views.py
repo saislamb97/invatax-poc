@@ -132,13 +132,9 @@ class AgentView(RetrieveAPIView):
     lookup_field = "bot_id"
 
     def retrieve(self, request, *args, **kwargs):
-        try:
-            instance = self.get_object()  # raises NotFound -> handled centrally
-            data = self.get_serializer(instance).data
-            return Response({"status": "success", "message": "ok", "data": data}, status=200)
-        except Exception as e:
-            # Anything unexpected -> let the exception handler wrap it
-            raise
+        instance = self.get_object()
+        data = self.get_serializer(instance).data
+        return Response({"status": "success", "message": "ok", "data": data}, status=200)
 
 
 # ==========================================================
@@ -254,7 +250,7 @@ class ApiUserView(GenericAPIView):
 )
 class VisitorView(RetrieveAPIView):
     serializer_class = VisitorSerializer
-    # permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
     pagination_class = DefaultPagination
     lookup_field = "thread_id"
 

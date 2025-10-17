@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Django Chat — Test Console</title>
+  <title>Chat — Test Console</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -15,7 +15,7 @@
 <body class="bg-slate-50 min-h-screen">
   <div class="mx-auto max-w-5xl p-4">
     <header class="mb-4">
-      <h1 class="text-2xl font-semibold text-slate-900">Django Chat Console</h1>
+      <h1 class="text-2xl font-semibold text-slate-900">Chat Console</h1>
       <p class="text-slate-500 text-sm">
         Test the <span class="mono">/ws/chat/</span> WebSocket and load Visitor history from <span class="mono">/api/visitors/&lt;thread_id&gt;/</span>.
       </p>
@@ -140,12 +140,12 @@
       const bot=$('#botId').value.trim(), thr=$('#threadId').value.trim();
       if(!bot||!thr){alert('bot_id and thread_id required');return;}
       ws=new WebSocket(wsUrl());
-      ws.onopen=()=>{setBadge(true); appendMsg('system','Connected.'); ws.send(JSON.stringify({type:'user_interacted'})); $('#sendBtn').disabled=false; $('#disconnectBtn').disabled=false;};
+      ws.onopen=()=>{ setBadge(true); appendMsg('system','Connected.'); ws.send(JSON.stringify({type:'user_interacted'})); $('#sendBtn').disabled=false; $('#disconnectBtn').disabled=false; };
       ws.onmessage=(evt)=>{
         const msg=JSON.parse(evt.data||'{}');
         switch(msg.type){
           case 'welcome_text': appendMsg('agent', msg.text); break;
-          case 'text_query': appendMsg('user', msg.text); break;
+          case 'text_query':   appendMsg('user', msg.text); break;       // rely on server echo to avoid duplicates
           case 'text_response': appendMsg('agent', msg.text); break;
           case 'audio_response': if(!$('#muteAudio').checked && msg.audio) queueAudio(msg.audio); break;
           case 'response_done': appendMsg('agent', msg.answer||'', msg.timings); break;
@@ -153,50 +153,82 @@
           case 'error': appendMsg('system','Error: '+(msg.message||'unknown')); break;
         }
       };
-      ws.onclose=()=>{setBadge(false); appendMsg('system','Disconnected.'); $('#sendBtn').disabled=true; $('#disconnectBtn').disabled=true;};
+      ws.onclose=()=>{ setBadge(false); appendMsg('system','Disconnected.'); $('#sendBtn').disabled=true; $('#disconnectBtn').disabled=true; };
       ws.onerror=()=>appendMsg('system','WebSocket error.');
     }
     function disconnectChat(){ if(ws){ws.close();ws=null;} }
 
     // Visitor history
-    let nextPage=null, prevPage=null;
-    async function loadHistory(page=1){
+    let nextPageUrl=null, prevPageUrl=null;
+
+    async function loadHistory(urlOrPage=1){
       const key=$('#apiKey').value.trim();
-      if(!key){appendMsg('system','API key required to load history');return;}
+      if(!key){ appendMsg('system','API key required to load history'); return; }
       const thr=$('#threadId').value.trim();
-      if(!thr){appendMsg('system','thread_id required');return;}
-      const url=`${location.origin}/api/visitors/${thr}/?page=${page}&page_size=10`;
-      const res=await fetch(url,{headers:{Authorization:`Api-Key ${key}`}});
-      if(!res.ok){appendMsg('system',`History load failed: HTTP ${res.status}`);return;}
-      const data=await res.json();
-      const visitor=data.results?.[0]||data;
-      nextPage=data.next; prevPage=data.previous;
-      $('#nextPageBtn').disabled=!nextPage; $('#prevPageBtn').disabled=!prevPage;
-      const chats=(visitor.chats_page||visitor.chats||[]).slice().reverse();
-      $('#historyLog').innerHTML='';
+      if(!thr){ appendMsg('system','thread_id required'); return; }
+
+      // Build URL: accept a fully-qualified next/prev URL OR a page number
+      let url;
+      if (typeof urlOrPage === 'string' && (urlOrPage.startsWith('http://') || urlOrPage.startsWith('https://'))) {
+        url = urlOrPage;
+      } else {
+        const page = Number(urlOrPage) || 1;
+        url = `${location.origin}/api/visitors/${encodeURIComponent(thr)}/?page=${page}&page_size=10`;
+      }
+
+      const res = await fetch(url, { headers: { Authorization: `Api-Key ${key}` } });
+      if(!res.ok){ appendMsg('system',`History load failed: HTTP ${res.status}`); return; }
+
+      const payload = await res.json();
+      const page = payload && payload.data ? payload.data : null;
+      if (!page) { appendMsg('system','Unexpected response shape.'); return; }
+
+      // page.results is the Visitor object (not an array)
+      const visitor = page.results || {};
+      nextPageUrl = page.next || null;
+      prevPageUrl = page.previous || null;
+
+      $('#nextPageBtn').disabled = !nextPageUrl;
+      $('#prevPageBtn').disabled = !prevPageUrl;
+
+      const chats = (visitor.chats || []).slice().reverse(); // oldest first
+      const log = $('#historyLog');
+      log.innerHTML = '';
       chats.forEach(c=>{
-        $('#historyLog').innerHTML += `
+        const role = c.role || 'user';
+        const text = c.text || c.query || '';
+        const ts = c.created_at || '';
+        log.innerHTML += `
           <div class='mb-2'>
-            <b>${c.role||'user'}</b>: ${marked.parse(c.text||c.query||'')}
-            <span class='text-[10px] text-slate-400'>${c.created_at||''}</span>
+            <b>${role}</b>: ${marked.parse(text)}
+            <span class='text-[10px] text-slate-400'>${ts}</span>
           </div>`;
       });
+
+      if (!chats.length) {
+        log.innerHTML = `<div class='text-slate-400 text-sm'>No chats for this page.</div>`;
+      }
     }
 
     // events
     $('#connectBtn').onclick=(e)=>{e.preventDefault();connectChat();};
     $('#disconnectBtn').onclick=(e)=>{e.preventDefault();disconnectChat();};
     $('#loadHistoryBtn').onclick=(e)=>{e.preventDefault();loadHistory(1);};
-    $('#nextPageBtn').onclick=(e)=>{e.preventDefault();if(nextPage)loadHistory(nextPage);};
-    $('#prevPageBtn').onclick=(e)=>{e.preventDefault();if(prevPage)loadHistory(prevPage);};
+    $('#nextPageBtn').onclick=(e)=>{e.preventDefault(); if(nextPageUrl) loadHistory(nextPageUrl); };
+    $('#prevPageBtn').onclick=(e)=>{e.preventDefault(); if(prevPageUrl) loadHistory(prevPageUrl); };
+
+    // On submit: send only; do NOT append locally to avoid duplicates
     $('#chatForm').onsubmit=(e)=>{
       e.preventDefault();
-      if(!ws||ws.readyState!==1)return;
+      if(!ws||ws.readyState!==1) return;
       const text=$('#chatInput').value.trim();
-      if(!text)return;
-      ws.send(JSON.stringify({type:'text_query',text,local_time:nowLocal(),muteAudio:$('#muteAudio').checked}));
-      appendMsg('user',text);
-      $('#chatInput').value='';
+      if(!text) return;
+      ws.send(JSON.stringify({
+        type:'text_query',
+        text,
+        local_time: nowLocal(),
+        muteAudio: $('#muteAudio').checked
+      }));
     };
   </script>
 </body>

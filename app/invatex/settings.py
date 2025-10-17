@@ -292,10 +292,9 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
-    "PAGE_SIZE": 10,
-
-    # 👇 add this line
     "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
+
+    "PAGE_SIZE": 10,
 }
 
 # settings.py
@@ -304,30 +303,6 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Welcome to invatex Agent Portal.",
     "VERSION": "1.0.0",
     "SCHEMA_PATH_PREFIX": r"/api/",
-    "COMPONENT_SPLIT_REQUEST": True,
-    "COMPONENT_SPLIT_PATCH": True,
-
-    # Use our Api-Key scheme globally
-    "SECURITY": [{"apiKeyAuth": []}],
-
-    "SECURITY_SCHEMES": {
-        # Header-based API key: Authorization: Api-Key <key>
-        "apiKeyAuth": {
-            "type": "apiKey",
-            "in": "header",
-            "name": "Authorization",
-            "description": "Enter exactly: `Api-Key YOUR_KEY_HERE`",
-        },
-        # keep bearer if you also use JWT elsewhere (optional)
-        # "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
-    },
-
-    "SWAGGER_UI_SETTINGS": {
-        "deepLinking": True,
-        "defaultModelsExpandDepth": -1,
-        "persistAuthorization": True,  # <— Remember the key between page reloads
-    },
-    "REDOC_SETTINGS": {"lazyRendering": True, "expandSingleSchemaPage": False},
     "CONTACT": {
         "name": "invatex AI Agent Team",
         "email": "support@invatex.tm8.ai",
@@ -516,10 +491,9 @@ SIMPLEUI_CONFIG = {
             'name': 'API',
             'icon': 'fas fa-plug',
             'models': [
-                {'app': 'api', 'name': 'API Endpoints', 'icon': 'fa fa-link'},
                 {
                     'name': 'Swagger UI',
-                    'icon': 'fab fa-swagger',
+                    'icon': 'fa fa-link',
                     'url': '/api/schema/swagger-ui/',
                     'newTab': True
                 },
