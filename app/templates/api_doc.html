@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light only">
+  <title>Invatex API & Realtime Chat</title>
+
+  <!-- Tailwind (with Typography plugin) -->
+  <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
+
+  <!-- Highlight.js for code syntax highlighting -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+  <!-- html2pdf (for client-side PDF generation) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+  <style>
+    /* Screen polish */
+    html, body { background:#f8fafc; }
+    .link-underline { text-decoration: underline; text-underline-offset: 2px; }
+
+    /* Code & prose tweaks (readable on screen and print) */
+    .prose pre { background:#f2f4f8; color:#021022; border-radius: 0.5rem; }
+    .prose pre code.hljs { background:transparent; color:inherit; }
+    .prose :not(pre) > code { background:#f1f5f9; color:#334155; padding:.1rem .35rem; border-radius:.35rem; }
+
+    /* Prefer natural wrapping; keep tokens intact */
+    .prose pre { white-space: pre-wrap; word-break: normal; overflow-wrap: break-word; }
+    .prose code { word-break: normal; overflow-wrap: break-word; }
+
+    /* Table scroll on small screens (fade edges) */
+    .scroll-shadow {
+      -webkit-mask-image: linear-gradient(to right, transparent 0, black 24px, black calc(100% - 24px), transparent 100%);
+              mask-image: linear-gradient(to right, transparent 0, black 24px, black calc(100% - 24px), transparent 100%);
+    }
+
+    /* PRINT: page & break behavior tuned for html2pdf */
+    @page { size: A4; margin: 20mm; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background:white; }
+      main { max-width: 100% !important; }
+      /* try very hard not to split important blocks */
+      .prose p,
+      .prose pre,
+      .prose blockquote,
+      .prose table,
+      .prose ul,
+      .prose ol { break-inside: avoid; page-break-inside: avoid; }
+      h1, h2, h3, h4 { break-after: avoid-page; page-break-after: avoid; }
+      .prose p { orphans: 3; widows: 3; }
+      * { transform: none !important; } /* avoid odd print engine bugs */
+    }
+
+    /* helpers for manual page control if ever needed */
+    .page-break-before { break-before: page; page-break-before: always; }
+    .page-break-after  { break-after:  page; page-break-after:  always; }
+    .pdf-avoid-break   { break-inside: avoid; page-break-inside: avoid; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+  <!-- Sticky Header (excluded from exported PDF) -->
+  <header class="no-print sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
+      <div class="flex items-center gap-3">
+        <div class="h-8 w-8 rounded-xl bg-indigo-600"></div>
+        <div class="leading-tight">
+          <div class="text-sm font-semibold text-slate-900">Invatex API &amp; Realtime Chat</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="window.print()" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          <!-- printer icon -->
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-3a2 2 0 00-2-2h-1V7a2 2 0 00-2-2h-8a2 2 0 00-2 2v3H5a2 2 0 00-2 2v3a2 2 0 002 2h2m10 0v4H7v-4m10 0H7"/></svg>
+          Print / Save as PDF
+        </button>
+        <button id="btn-pdf" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+          <!-- file icon -->
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 2H8a2 2 0 0 0-2 2v3h2V4h11v16H8v-3H6v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2ZM7 13h4a3 3 0 0 0 0-6H7v6Zm2-2v-2h2a1 1 0 1 1 0 2H9Zm-5 6h2v-2h2a3 3 0 0 0 0-6H4v8Z"/></svg>
+          Download PDF
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-8 lg:grid-cols-[18rem_1fr]">
+    <!-- TOC -->
+    <aside class="no-print lg:sticky lg:top-20 lg:self-start">
+      <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Table of Contents</div>
+        <nav id="toc" class="space-y-2 text-sm"></nav>
+      </div>
+    </aside>
+
+    <!-- Content (this is what becomes the PDF) -->
+    <article id="readme-root" class="prose prose-slate max-w-none">
+      <h1 id="invatex-api-realtime-chat-readme">Invatex API &amp; Realtime Chat</h1>
+
+      <div class="not-prose my-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="text-xs uppercase tracking-wide text-slate-500">Version</div>
+          <div class="mt-1 font-semibold">1.0.0</div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="text-xs uppercase tracking-wide text-slate-500">Date</div>
+          <div class="mt-1 font-semibold">2025-10-20</div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="text-xs uppercase tracking-wide text-slate-500">Author</div>
+          <div class="mt-1 font-semibold">Saiful Islam</div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-xs uppercase tracking-wide text-slate-500">Base URL</div>
+              <div class="mt-1 font-semibold">
+                <a href="https://invatex.tm8.ai/" class="link-underline text-indigo-700">https://invatex.tm8.ai/</a>
+              </div>
+            </div>
+            <button class="ml-2 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              onclick="copyText(event, 'https://invatex.tm8.ai/')">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <h2 id="overview">Overview</h2>
+      <p>This service exposes a focused REST API and a WebSocket endpoint to:</p>
+      <ul>
+        <li>Create <strong>Visitors</strong> for a given external user and <strong>Agent</strong> (<code>bot_id</code>)</li>
+        <li>List <strong>Visitors</strong> and paginate their <strong>Chats</strong></li>
+        <li>Export <strong>PDFs</strong> (single Visitor or single Chat) and <strong>ZIPs</strong> (all Visitors for an ApiUser)</li>
+        <li>Chat in real-time via <strong>WebSocket</strong> (with optional TTS)</li>
+        <li>Browse OpenAPI docs (Swagger UI / ReDoc / raw schema)</li>
+        <li>Use an in-browser <strong>Test Console</strong> to exercise endpoints</li>
+      </ul>
+      <div class="not-prose my-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+        <div class="font-semibold">🔑 You must obtain from the service provider:</div>
+        <ul class="mt-2 list-disc pl-6">
+          <li><code>Api-Key</code> (issued per ApiClient/tenant)</li>
+          <li><code>bot_id</code> (UUID of the Agent you’ll use)</li>
+        </ul>
+      </div>
+
+      <h2 id="quick-links">Quick Links</h2>
+      <div class="not-prose overflow-x-auto scroll-shadow rounded-xl border border-slate-200 bg-white">
+        <table class="min-w-[640px] w-full text-sm pdf-avoid-break">
+          <thead class="bg-slate-50 text-left text-slate-600">
+            <tr>
+              <th class="px-4 py-3 font-semibold">Name</th>
+              <th class="px-4 py-3 font-semibold">URL</th>
+              <th class="px-4 py-3 font-semibold">Notes</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr><td class="px-4 py-3 font-medium">Main site</td><td class="px-4 py-3"><a class="link-underline text-indigo-700" href="https://invatex.tm8.ai/">https://invatex.tm8.ai/</a></td><td class="px-4 py-3">Landing</td></tr>
+            <tr><td class="px-4 py-3 font-medium">Swagger UI</td><td class="px-4 py-3"><a class="link-underline text-indigo-700" href="https://invatex.tm8.ai/api/schema/swagger-ui/">https://invatex.tm8.ai/api/schema/swagger-ui/</a></td><td class="px-4 py-3">Interactive docs</td></tr>
+            <tr><td class="px-4 py-3 font-medium">ReDoc</td><td class="px-4 py-3"><a class="link-underline text-indigo-700" href="https://invatex.tm8.ai/api/schema/redoc/">https://invatex.tm8.ai/api/schema/redoc/</a></td><td class="px-4 py-3">Reference docs</td></tr>
+            <tr><td class="px-4 py-3 font-medium">Raw OpenAPI Schema</td><td class="px-4 py-3"><a class="link-underline text-indigo-700" href="https://invatex.tm8.ai/api/schema/">https://invatex.tm8.ai/api/schema/</a></td><td class="px-4 py-3">JSON schema</td></tr>
+            <tr><td class="px-4 py-3 font-medium">Test Endpoint (HTML Console)</td><td class="px-4 py-3"><a class="link-underline text-indigo-700" href="https://invatex.tm8.ai/api/test/">https://invatex.tm8.ai/api/test/</a></td><td class="px-4 py-3">Try WS &amp; REST</td></tr>
+            <tr><td class="px-4 py-3 font-medium">Avatar Builder</td><td class="px-4 py-3"><a class="link-underline text-indigo-700" href="https://invatex.tm8.ai/static/js/build.loader.js">https://invatex.tm8.ai/static/js/build.loader.js</a></td><td class="px-4 py-3">Asset helper</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="authentication">Authentication</h2>
+      <p>Include this header on <strong>all REST</strong> requests:</p>
+      <pre><code class="language-bash">Authorization: Api-Key &lt;YOUR_API_KEY&gt;</code></pre>
+      <ul>
+        <li><strong>CSRF</strong>: The only POST endpoint (<code>/api/visitors/create/</code>) is explicitly <strong>CSRF-exempt</strong>. GET endpoints don’t require CSRF.</li>
+        <li><strong>Tenant/permissions</strong>: Your <code>Api-Key</code> is tenant-scoped. The <strong>Agent</strong> (<code>bot_id</code>) and any <strong>Visitor/Chat</strong> must belong to the same tenant or you will receive a normalized <code>"permission_denied"</code> response.</li>
+      </ul>
+
+      <h2 id="response-envelope-pagination">Response Envelope &amp; Pagination</h2>
+      <p>All API responses (including errors) are 200 OK with a normalized envelope:</p>
+      <pre><code class="language-json">{
+  "status": "success | bad_request | not_found | permission_denied | api_error | server_error",
+  "code": "validation_error | not_found | permission_denied | ...",
+  "message": "human readable",
+  "data": { /* endpoint-specific payload OR paginated wrapper */ }
+}</code></pre>
+
+      <p><strong>Paginated shape</strong> (list endpoints):</p>
+      <pre><code class="language-json">{
+  "status":"success",
+  "message":"ok",
+  "data":{
+    "count":42,
+    "next":"https://.../api/visitors/?page=3&amp;page_size=10",
+    "previous":"https://.../api/visitors/?page=1&amp;page_size=10",
+    "results":[ /* array OR an object, depending on endpoint */ ]
+  }
+}</code></pre>
+      <p>Use <code>page</code> and <code>page_size</code> (1–100).</p>
+
+      <h2 id="endpoints">Endpoints</h2>
+
+      <h3 id="get-agent">1) Get Agent (by <code>bot_id</code>)</h3>
+      <pre><code class="language-http">GET /api/agents/{bot_id}/</code></pre>
+      <p><strong>200 Example</strong></p>
+      <pre><code class="language-json">{
+  "status":"success",
+  "message":"ok",
+  "data":{
+    "bot_id":"6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7",
+    "name":"Acme Tax Assistant",
+    "thumbnail":"/media/agents/6a97a3.../thumb.png",
+    "avatar":{
+      "datafile":"/media/avatars/agent1.data",
+      "frameworkfile":"/media/avatars/agent1.framework",
+      "wasmfile":"/media/avatars/agent1.wasm"
+    }
+  }
+}</code></pre>
+      <div class="not-prose mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+        ℹ️ <strong>SmartMediaMiddleware</strong> converts relative media paths to <strong>absolute URLs</strong> for API/GraphQL/WS JSON responses.
+      </div>
+
+      <h3 id="create-visitor">2) Create Visitor (always creates a <strong>new</strong> session)</h3>
+      <pre><code class="language-http">POST /api/visitors/create/
+Content-Type: application/json
+Authorization: Api-Key &lt;key&gt;</code></pre>
+      <pre><code class="language-json">{
+  "external_user_id": "partner_user_42",
+  "bot_id": "6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7"
+}</code></pre>
+      <p><strong>200 Example</strong></p>
+      <pre><code class="language-json">{
+  "status":"success",
+  "message":"ok",
+  "data":{
+    "thread_id":"user_ab12cd34ef56gh78",
+    "created_at":"2025-10-20T01:45:12Z",
+    "chats":[]
+  }
+}</code></pre>
+
+      <h3 id="list-visitors">3) List Visitors (for an ApiUser + Agent)</h3>
+      <pre><code class="language-http">GET /api/visitors/?external_user_id=&lt;str&gt;&amp;bot_id=&lt;uuid&gt;&amp;page=1&amp;page_size=10</code></pre>
+      <p><strong>200 Example</strong></p>
+      <pre><code class="language-json">{
+  "status":"success",
+  "message":"ok",
+  "data":{
+    "count":2,
+    "next":null,
+    "previous":null,
+    "results":[
+      {"thread_id":"user_11aa22bb33cc44dd","created_at":"2025-10-19T15:00:00Z","chats":[]},
+      {"thread_id":"user_55ee66ff77aa88bb","created_at":"2025-10-18T11:22:33Z","chats":[]}
+    ]
+  }
+}</code></pre>
+
+      <h3 id="visitor-detail">4) Visitor Detail (by <code>thread_id</code>) with paginated <strong>Chats</strong></h3>
+      <pre><code class="language-http">GET /api/visitors/{thread_id}/?page=1&amp;page_size=10</code></pre>
+      <p><strong>200 Example</strong></p>
+      <pre><code class="language-json">{
+  "status":"success",
+  "message":"ok",
+  "data":{
+    "count":37,
+    "next":"https://.../api/visitors/user_11aa...?page=2&amp;page_size=10",
+    "previous":null,
+    "results":{
+      "thread_id":"user_11aa22bb33cc44dd",
+      "created_at":"2025-10-19T15:00:00Z",
+      "chats":[
+        {
+          "id":123,
+          "query":"When is the tax refund issued?",
+          "answer":"Typical refunds are issued within...",
+          "citations":[{"chunk_id":"kb:42","title":"IRS guide","score":0.81}],
+          "meta":{
+            "schema":"engine.v1",
+            "response_time_ms":5204,
+            "question_type":["Tax_Refund"]
+          },
+          "created_at":"2025-10-20T01:46:24Z"
+        }
+      ]
+    }
+  }
+}</code></pre>
+      <div class="not-prose mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+        🧠 <strong>Classification:</strong> The LLM appends an invisible trailing line during generation:<br>
+        <code>[[CLASSIFY]] {"{"}"question_type": ["Tax_Filing" | "Tax_Refund" | "Tax_Compliance" | "General_Other"]{"}"}</code><br>
+        The server <strong>strips</strong> it from the user-visible stream and saves to <code>chat.meta.question_type</code>.
+        If missing/invalid ⇒ defaults to <code>["General_Other"]</code>.
+      </div>
+
+      <h3 id="export-chats">5) Export Chats (PDF / ZIP)</h3>
+      <pre><code class="language-http">GET /api/exports/chats/?bot_id=&lt;uuid&gt;&amp;thread_id=&lt;str&gt;           # Visitor PDF
+GET /api/exports/chats/?bot_id=&lt;uuid&gt;&amp;external_user_id=&lt;str&gt;    # ZIP of all Visitor PDFs for that ApiUser+Agent
+GET /api/exports/chats/?bot_id=&lt;uuid&gt;&amp;chat_id=&lt;int&gt;             # Single Chat PDF</code></pre>
+      <ul>
+        <li><strong>PDF fields per chat:</strong> <code>id</code>, <code>created_at</code>, <code>query</code>, <code>answer</code>, <code>meta</code> (pretty JSON), <code>citations</code> (pretty JSON)</li>
+        <li><strong>Headers:</strong> <code>Content-Type: application/pdf</code> (or <code>application/zip</code>), <code>Content-Disposition: attachment; filename="..."</code></li>
+      </ul>
+      <p><strong>Logical error example</strong></p>
+      <pre><code class="language-json">{"status":"not_found","code":"not_found","message":"Visitor not found."}</code></pre>
+
+      <h2 id="websocket">WebSocket — <code>/ws/chat/</code></h2>
+      <h3 id="ws-endpoint">Endpoint</h3>
+      <pre><code class="language-http">wss://invatex.tm8.ai/ws/chat/?bot_id=&lt;uuid&gt;&amp;thread_id=&lt;user_16hex&gt;&amp;website_language=en</code></pre>
+
+      <h3 id="ws-client-server">Client → Server</h3>
+      <pre><code class="language-json">{ "type": "user_interacted" }
+{ "type": "text_query",  "text": "Hello", "local_time": "2025-10-20 01:39:00", "muteAudio": false }
+{ "type": "audio_query", "audio": "&lt;base64&gt;", "format": "webm", "muteAudio": true }
+{ "type": "stop_audio" }
+{ "type": "ping" }</code></pre>
+
+      <h3 id="ws-server-client">Server → Client</h3>
+      <ul>
+        <li><code>connected</code> — handshake info</li>
+        <li><code>welcome_text</code> — optional greeting (may be multiple sentences)</li>
+        <li><code>text_query</code> — echo of user message</li>
+        <li><code>text_response</code> — <strong>streamed</strong> agent sentences</li>
+        <li><code>audio_response</code> — base64 TTS audio chunks</li>
+        <li><code>response_start</code> / <code>response_done</code> / <code>response_ended</code></li>
+        <li><code>stop_audio</code> — confirmation</li>
+        <li><code>error</code> — error message</li>
+        <li><code>pong</code> — ping reply</li>
+      </ul>
+      <p>Each completed response is persisted to <strong>Chat</strong> with <code>meta.question_type</code> set per the classification contract.</p>
+
+      <h2 id="test-console">Test Console</h2>
+      <p>Developer console: <a href="https://invatex.tm8.ai/api/test/" class="link-underline text-indigo-700">https://invatex.tm8.ai/api/test/</a></p>
+      <ul>
+        <li>WebSocket connect/disconnect, text input, streamed responses, optional TTS</li>
+        <li>Create Visitor / List Visitors / Visitor Detail (shared pagination UI)</li>
+        <li>Export Visitor / ApiUser / Chat (PDF or ZIP)</li>
+        <li>JSON log panel (filters + copy), concise toasts, clean table rendering</li>
+      </ul>
+
+      <h2 id="curl-quickstart">Curl Quickstart</h2>
+      <h3 id="curl-get-agent">Get Agent</h3>
+      <pre><code class="language-bash">curl -H "Authorization: Api-Key $API_KEY" \
+  https://invatex.tm8.ai/api/agents/6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7/</code></pre>
+
+      <h3 id="curl-create-visitor">Create Visitor</h3>
+      <pre><code class="language-bash">curl -X POST -H "Authorization: Api-Key $API_KEY" -H "Content-Type: application/json" \
+  -d '{"external_user_id":"partner_user_42","bot_id":"6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7"}' \
+  https://invatex.tm8.ai/api/visitors/create/</code></pre>
+
+      <h3 id="curl-list-visitors">List Visitors</h3>
+      <pre><code class="language-bash">curl -H "Authorization: Api-Key $API_KEY" \
+  "https://invatex.tm8.ai/api/visitors/?external_user_id=partner_user_42&amp;bot_id=6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7&amp;page=1&amp;page_size=10"</code></pre>
+
+      <h3 id="curl-visitor-detail">Visitor Detail + Chats</h3>
+      <pre><code class="language-bash">curl -H "Authorization: Api-Key $API_KEY" \
+  "https://invatex.tm8.ai/api/visitors/user_ab12cd34ef56gh78/?page=1&amp;page_size=10"</code></pre>
+
+      <h3 id="curl-export-visitor">Export Visitor (PDF)</h3>
+      <pre><code class="language-bash">curl -H "Authorization: Api-Key $API_KEY" -o visitor.pdf \
+  "https://invatex.tm8.ai/api/exports/chats/?bot_id=6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7&amp;thread_id=user_ab12cd34ef56gh78"</code></pre>
+
+      <h3 id="curl-export-zip">Export ApiUser Visitors (ZIP)</h3>
+      <pre><code class="language-bash">curl -H "Authorization: Api-Key $API_KEY" -o visitors.zip \
+  "https://invatex.tm8.ai/api/exports/chats/?bot_id=6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7&amp;external_user_id=partner_user_42"</code></pre>
+
+      <h3 id="curl-export-chat">Export Single Chat (PDF)</h3>
+      <pre><code class="language-bash">curl -H "Authorization: Api-Key $API_KEY" -o chat_123.pdf \
+  "https://invatex.tm8.ai/api/exports/chats/?bot_id=6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7&amp;chat_id=123"</code></pre>
+
+      <h2 id="data-model">Data Model (response snippets)</h2>
+      <h3 id="model-agent">Agent</h3>
+      <pre><code class="language-json">{
+  "bot_id": "uuid",
+  "name": "string",
+  "thumbnail": "url",
+  "avatar": {
+    "datafile": "url",
+    "frameworkfile": "url",
+    "wasmfile": "url"
+  }
+}</code></pre>
+
+      <h3 id="model-visitor">Visitor</h3>
+      <pre><code class="language-json">{
+  "thread_id": "user_16hex",
+  "created_at": "ISO8601",
+  "chats": [ /* paginated in Visitor detail */ ]
+}</code></pre>
+
+      <h3 id="model-chat">Chat</h3>
+      <pre><code class="language-json">{
+  "id": 123,
+  "query": "string",
+  "answer": "string",
+  "citations": [{"chunk_id":"kb:42","title":"IRS guide","score":0.81}],
+  "meta": {
+    "schema": "engine.v1",
+    "question_type": ["Tax_Refund"],
+    "response_time_ms": 5204,
+    "retrieved": 0,
+    "tools_called": [],
+    "tool_errors": [],
+    "timings": { "...": 0 }
+  },
+  "created_at": "ISO8601"
+}</code></pre>
+
+      <h2 id="classification-contract">LLM Classification Contract (internal)</h2>
+      <p>At the <strong>end</strong> of every model message:</p>
+      <pre><code class="language-text">[[CLASSIFY]] {"{"}"question_type": ["Tax_Filing" | "Tax_Refund" | "Tax_Compliance" | "General_Other"]{"}"}</code></pre>
+      <ul>
+        <li>The server <strong>removes</strong> this tail line from the stream</li>
+        <li>Parsed labels are stored in <code>chat.meta.question_type</code></li>
+        <li>Fallback: <code>["General_Other"]</code></li>
+      </ul>
+
+      <h2 id="errors">Errors (normalized)</h2>
+      <h3 id="error-validation">Validation</h3>
+      <pre><code class="language-json">{
+  "status":"bad_request",
+  "code":"validation_error",
+  "message":"'external_user_id' and 'bot_id' are required.",
+  "errors":{"external_user_id":["This field is required."]}
+}</code></pre>
+
+      <h3 id="error-not-found">Not Found</h3>
+      <pre><code class="language-json">{"status":"not_found","code":"not_found","message":"Visitor not found."}</code></pre>
+
+      <h3 id="error-permission">Permission</h3>
+      <pre><code class="language-json">{"status":"permission_denied","code":"permission_denied","message":"This agent does not belong to your API key."}</code></pre>
+
+      <h2 id="requirements-implementation">Requirements ↔ Implementation (Merge Table)</h2>
+      <div class="not-prose overflow-x-auto scroll-shadow rounded-xl border border-slate-200 bg-white">
+        <table class="min-w-[1000px] w-full text-sm pdf-avoid-break">
+          <thead class="bg-slate-50 text-left text-slate-600">
+            <tr>
+              <th class="px-4 py-3 font-semibold">Area</th>
+              <th class="px-4 py-3 font-semibold">Requirement (summary)</th>
+              <th class="px-4 py-3 font-semibold">Implemented</th>
+              <th class="px-4 py-3 font-semibold">Status</th>
+              <th class="px-4 py-3 font-semibold">Notes / Mapping</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr>
+              <td class="px-4 py-3 font-medium">Session creation</td>
+              <td class="px-4 py-3">POST <code>/chat/create</code> → new chat session per user</td>
+              <td class="px-4 py-3">POST <code>/api/visitors/create/</code> → new <strong>Visitor</strong> (session) for <code>(external_user_id, bot_id)</code></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met (renamed + scoped)</td>
+              <td class="px-4 py-3">Session id is <code>thread_id</code> on Visitor (tenant + agent aware).</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Chat history</td>
+              <td class="px-4 py-3">GET <code>/chat/{chat_id}/history</code></td>
+              <td class="px-4 py-3">GET <code>/api/visitors/{thread_id}/</code> with <strong>paginated chats</strong></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met (different id)</td>
+              <td class="px-4 py-3">Our session id is <code>thread_id</code>; each QA entry has its own <code>chat.id</code>.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Export whole chat</td>
+              <td class="px-4 py-3"><code>/chat/{chat_id}/export/pdf</code></td>
+              <td class="px-4 py-3"><code>/api/exports/chats/?bot_id=&amp;thread_id=</code></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met</td>
+              <td class="px-4 py-3">“Whole chat” == Visitor transcript by <code>thread_id</code>.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Export single QA</td>
+              <td class="px-4 py-3"><code>/chat/{chat_id}/query/{query_id}/export/pdf</code></td>
+              <td class="px-4 py-3"><code>/api/exports/chats/?bot_id=&amp;chat_id=</code></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met</td>
+              <td class="px-4 py-3"><code>chat_id</code> = one QA pair.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Export all chats by user</td>
+              <td class="px-4 py-3"><code>/user/{user_id}/chats/export/zip</code></td>
+              <td class="px-4 py-3"><code>/api/exports/chats/?bot_id=&amp;external_user_id=</code></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met</td>
+              <td class="px-4 py-3">ZIP of Visitor PDFs for that ApiUser + Agent.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Metadata push API</td>
+              <td class="px-4 py-3">Separate POST <code>/chat/metadata</code></td>
+              <td class="px-4 py-3"><strong>Inline persist</strong>: classification + timings saved on each Chat</td>
+              <td class="px-4 py-3 text-amber-700 font-semibold">Partially met</td>
+              <td class="px-4 py-3">No separate push endpoint; handled atomically during generation.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Question categories</td>
+              <td class="px-4 py-3"><code>Tax_Filing | Tax_Refund | Tax_Compliance | General_Other</code></td>
+              <td class="px-4 py-3">Exactly these; default to <code>General_Other</code> if missing</td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met</td>
+              <td class="px-4 py-3">Hidden <code>[[CLASSIFY]] {"{"}{"}"} tail parsed &amp; stripped.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">WebSocket features</td>
+              <td class="px-4 py-3">Realtime, streaming</td>
+              <td class="px-4 py-3"><code>/ws/chat/</code> + STT (audio→text), TTS streaming</td>
+              <td class="px-4 py-3 text-amber-700 font-semibold">Partially met</td>
+              <td class="px-4 py-3">3D models handled via API.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Pagination</td>
+              <td class="px-4 py-3">Required</td>
+              <td class="px-4 py-3">Normalized <code>count/next/previous/results</code></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met</td>
+              <td class="px-4 py-3">Page size 1–100, consistent envelope.</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 font-medium">Auth</td>
+              <td class="px-4 py-3">—</td>
+              <td class="px-4 py-3"><code>Authorization: Api-Key …</code></td>
+              <td class="px-4 py-3 text-green-700 font-semibold">Met</td>
+              <td class="px-4 py-3">CSRF-exempt for POST create; GETs no CSRF.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="security-middleware">Security &amp; Middleware</h2>
+      <ul>
+        <li><strong>Auth header</strong>: <code>Authorization: Api-Key &lt;key&gt;</code></li>
+        <li><strong>CSRF</strong>: Only <code>/api/visitors/create/</code> is <code>csrf_exempt</code> (M2M safe)</li>
+        <li><strong>SmartMediaMiddleware</strong>: Absolutizes media URLs in JSON (API/GraphQL/WS)</li>
+        <li><strong>Origin checks</strong>: Custom permission <code>HasValidAPIKeyAndAllowedOrigin</code></li>
+      </ul>
+
+      <h2 id="changelog">Changelog (since 1.0.0)</h2>
+      <ul>
+        <li>Unified error envelope (HTTP 200 + normalized body)</li>
+        <li>CSRF exemption for <code>POST /api/visitors/create/</code></li>
+        <li>Export endpoint: <strong>Visitor/Chat PDFs</strong>, <strong>ApiUser ZIP</strong></li>
+        <li>Visitor detail: <strong>paginated chats</strong></li>
+        <li>LLM <strong>classification</strong> extraction → <code>chat.meta.question_type</code></li>
+        <li>Test Console: shared pagination &amp; JSON logs</li>
+      </ul>
+
+      <h2 id="contact">Contact</h2>
+      <p>For API onboarding (keys: <code>Api-Key</code>, <code>bot_id</code>) and technical support, please contact the service provider.</p>
+    </article>
+  </main>
+
+  <footer class="mx-auto max-w-7xl px-4 pb-10">
+    <div class="rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
+      © 2025 invatex.tm8.ai — generated for docs consumption. Use the buttons above to print or download as PDF.
+    </div>
+  </footer>
+
+  <script>
+    // Highlight.js
+    window.addEventListener('DOMContentLoaded', () => {
+      document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+    });
+
+    // Build TOC from h2/h3 (stable anchors)
+    (function buildTOC() {
+      const toc = document.getElementById('toc');
+      const article = document.getElementById('readme-root');
+      const headings = [...article.querySelectorAll('h2, h3')];
+      const list = document.createElement('ul');
+      list.className = 'space-y-1';
+      headings.forEach(h => {
+        if (!h.id) {
+          h.id = h.textContent.toLowerCase().replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '');
+        }
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.href = '#' + h.id;
+        a.textContent = h.textContent;
+        a.className = (h.tagName === 'H2')
+          ? 'block font-medium text-slate-700 hover:text-indigo-700'
+          : 'ml-3 block text-slate-600 hover:text-indigo-700';
+        li.appendChild(a);
+        list.appendChild(li);
+      });
+      toc.appendChild(list);
+    })();
+
+    // Copy helper (fix: use explicit event)
+    function copyText(evt, text) {
+      navigator.clipboard.writeText(text).then(() => {
+        const btn = evt.currentTarget;
+        const original = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => (btn.textContent = original), 1200);
+      });
+    }
+  </script>
+
+  <script>
+    // Robust PDF export (article only) with header + pagination
+    document.getElementById('btn-pdf').addEventListener('click', () => {
+      const element = document.getElementById('readme-root');
+
+      // Encourage wrapping before slicing
+      element.querySelectorAll('pre').forEach(pre => {
+        pre.style.whiteSpace = 'pre-wrap';
+        pre.style.wordBreak   = 'normal';
+        pre.style.overflowWrap= 'break-word';
+      });
+
+      const opt = {
+        margin: [24, 24, 24, 24],                  // top, right, bottom, left (pt)
+        filename: 'Invatex-API-Doc.pdf',
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          allowTaint: true,
+          logging: false,
+          windowWidth: document.documentElement.scrollWidth
+        },
+        jsPDF: { unit: 'pt', format: 'legal', orientation: 'portrait' },
+        pagebreak: {
+          mode: ['css', 'legacy', 'avoid-all'],    // honor our CSS hints & avoid slicing
+          avoid: 'p, pre, blockquote, table, h2, h3'
+        }
+      };
+
+      const title = 'Invatex API & Realtime Chat';
+      const date  = '2025-10-20';
+
+      // Chain: render -> add header/footer -> save
+      html2pdf().set(opt).from(element).toPdf().get('pdf').then(pdf => {
+        const pageCount = pdf.internal.getNumberOfPages();
+        const pageW = pdf.internal.pageSize.getWidth();
+        const left = 28; const right = pageW - 28;
+
+        for (let i = 1; i <= pageCount; i++) {
+          pdf.setPage(i);
+
+          // Header
+          pdf.setFont('helvetica', 'bold');
+          pdf.setFontSize(9);
+          pdf.text(title, left, 18, { maxWidth: pageW - 56 });
+          pdf.setFont('helvetica', 'normal');
+          pdf.text(date, right, 18, { align: 'right' });
+
+          // Divider
+          pdf.setDrawColor(200);
+          pdf.setLineWidth(0.5);
+          pdf.line(24, 22, pageW - 24, 22);
+
+          // Footer (page numbers)
+          pdf.setFontSize(9);
+          pdf.setTextColor(100);
+          pdf.text(`Page ${i} of ${pageCount}`, right, pdf.internal.pageSize.getHeight() - 12, { align: 'right' });
+        }
+      }).save();
+    });
+  </script>
+</body>
+</html>

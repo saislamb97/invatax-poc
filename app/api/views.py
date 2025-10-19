@@ -316,4 +316,4 @@ def _pdf_response(pdf_bytes: bytes, filename: str) -> HttpResponse:
 
 # Simple dev test endpoint
 def testView(request):
-    return render(request, "test.html", {"user": request.user})
+    return render(request, "test.html", {})
