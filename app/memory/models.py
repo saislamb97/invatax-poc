@@ -4,7 +4,7 @@ from django.db import models
 from django.utils import timezone
 
 from memory.utils import knowledge_upload_path
-from user.models import User, ApiClient
+from user.models import User, ApiUser
 from agent.models import Agent
 
 
@@ -64,35 +64,6 @@ class Knowledge(TenantModel, TimeStampedModel):
 
     def __str__(self) -> str:
         return self.title or (self.file.name if self.file else f"Knowledge#{self.pk}")
-
-
-# ---------------------------------------------------------------------
-# ApiUser: third-party external users
-# ---------------------------------------------------------------------
-class ApiUser(TimeStampedModel):
-    """
-    Represents an external end-user coming via an API client (third-party).
-    Each visitor/session can optionally be tied to an ApiUser for mapping.
-    """
-
-    api_client = models.ForeignKey(
-        ApiClient, on_delete=models.CASCADE, related_name="api_users", db_index=True
-    )
-    external_user_id = models.CharField(
-        max_length=255,
-        help_text="The unique user ID provided by the third-party system.",
-        db_index=True,
-    )
-
-    class Meta:
-        unique_together = ("api_client", "external_user_id")
-        indexes = [models.Index(fields=["api_client", "external_user_id"])]
-        verbose_name = "API User"
-        verbose_name_plural = "API Users"
-        ordering = ["-created_at"]
-
-    def __str__(self):
-        return f"ApiUser<{self.api_client.name}:{self.external_user_id}>"
 
 
 # ---------------------------------------------------------------------

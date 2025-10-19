@@ -1,12 +1,42 @@
 import secrets
+import json
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.admin.models import LogEntry
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.urls import path, reverse
 from django.shortcuts import redirect
 
-from user.models import User, ApiClient
+from user.models import User, ApiClient, ApiUser
+
+
+# ==========================================================
+# Utilities
+# ==========================================================
+class PrettyMixin:
+    """Tiny mixin for HTML previews & JSON pretty-print."""
+
+    @staticmethod
+    def _preview(text: str | None, limit: int = 300):
+        if not text:
+            return mark_safe("<em>—</em>")
+        t = (text or "").strip()
+        if len(t) > limit:
+            t = t[:limit].rstrip() + "…"
+        return format_html("{}", t)
+
+    @staticmethod
+    def _json_pretty(data, max_height: int = 320):
+        if not data:
+            return mark_safe("<em>—</em>")
+        try:
+            body = json.dumps(data, ensure_ascii=False, indent=2)
+        except Exception:
+            body = str(data)
+        return mark_safe(
+            f"<pre style='white-space:pre-wrap;max-height:{max_height}px;overflow:auto;margin:0'>{body}</pre>"
+        )
 
 # ==========================================================
 # 👤 Custom User Admin
@@ -156,6 +186,35 @@ class ApiClientAdmin(admin.ModelAdmin):
         """Allow deletion only for superusers."""
         return request.user.is_superuser
 
+
+
+# ==========================================================
+# ApiUser
+# ==========================================================
+@admin.register(ApiUser)
+class ApiUserAdmin(PrettyMixin, admin.ModelAdmin):
+    """Admin view for external API Users (third-party user mapping)."""
+
+    date_hierarchy = "created_at"
+    ordering = ("-created_at",)
+    list_select_related = ("api_client",)
+    list_per_page = 25
+
+    list_display = (
+        "external_user_id",
+        "api_client",
+        "created_at",
+        "is_active",
+    )
+    list_filter = ("api_client", "created_at", "is_active")
+    search_fields = ("external_user_id", "api_client__name")
+
+    readonly_fields = ("created_at", "updated_at")
+
+    fieldsets = (
+        (None, {"fields": ("api_client", "external_user_id", "is_active")}),
+        ("Timestamps", {"fields": ("created_at", "updated_at")}),
+    )
 
 # ==========================================================
 # 🕵️ LogEntry Admin (Read-only)

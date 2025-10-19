@@ -149,3 +149,36 @@ class ApiClient(models.Model):
         if not self.api_key:
             self.api_key = secrets.token_urlsafe(32)
         super().save(*args, **kwargs)
+
+
+# ---------------------------------------------------------------------
+# ApiUser: third-party external users
+# ---------------------------------------------------------------------
+class ApiUser(models.Model):
+    """
+    Represents an external end-user coming via an API client (third-party).
+    Each visitor/session can optionally be tied to an ApiUser for mapping.
+    """
+
+    api_client = models.ForeignKey(
+        ApiClient, on_delete=models.CASCADE, related_name="api_users", db_index=True
+    )
+    external_user_id = models.CharField(
+        max_length=255,
+        help_text="The unique user ID provided by the third-party system.",
+        db_index=True,
+    )
+
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("api_client", "external_user_id")
+        indexes = [models.Index(fields=["api_client", "external_user_id"])]
+        verbose_name = "API User"
+        verbose_name_plural = "API Users"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"ApiUser<{self.api_client.name}:{self.external_user_id}>"

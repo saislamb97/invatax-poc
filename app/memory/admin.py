@@ -3,7 +3,7 @@ import json
 from django.contrib import admin
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from .models import Knowledge, Chat, Visitor, ApiUser
+from .models import Knowledge, Chat, Visitor
 
 
 # ==========================================================
@@ -89,34 +89,6 @@ class KnowledgeAdmin(PrettyMixin, admin.ModelAdmin):
     @admin.display(description="Meta")
     def meta_pretty(self, obj: Knowledge):
         return self._json_pretty(obj.meta)
-
-
-# ==========================================================
-# ApiUser
-# ==========================================================
-@admin.register(ApiUser)
-class ApiUserAdmin(PrettyMixin, admin.ModelAdmin):
-    """Admin view for external API Users (third-party user mapping)."""
-
-    date_hierarchy = "created_at"
-    ordering = ("-created_at",)
-    list_select_related = ("api_client",)
-    list_per_page = 25
-
-    list_display = (
-        "external_user_id",
-        "api_client",
-        "created_at",
-    )
-    list_filter = ("api_client", "created_at")
-    search_fields = ("external_user_id", "api_client__name")
-
-    readonly_fields = ("created_at", "updated_at")
-
-    fieldsets = (
-        (None, {"fields": ("api_client", "external_user_id")}),
-        ("Timestamps", {"fields": ("created_at", "updated_at")}),
-    )
 
 
 # ==========================================================

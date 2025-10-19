@@ -7,7 +7,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import TypedDict, List, Dict, Any, Optional, Tuple
+from typing import TypedDict, List, Dict, Any, Optional, Tuple, Literal, NotRequired
 
 from asgiref.sync import sync_to_async
 from django.db import transaction
@@ -28,9 +28,9 @@ from engine.retrieve import search_knowledge, search_chats
 from core.selectors import get_llm_config
 from engine.choices import AGENT_TOOL_DESCRIPTIONS
 from engine.tools import AGENT_TOOLS
+from engine.classify import ALLOWED_QUESTION_TYPES, extract_question_types, extract_sentences, strip_and_split_streaming
 from memory.models import Chat
 from engine.utils import (
-    extract_sentences,
     make_agent_preamble,
     build_context_from_hits,
     build_history_from_chats,
@@ -50,7 +50,7 @@ class Settings:
     assembly_reserved_tokens: int = 3000   # budget reserved for model output
     poll_timeout_s: int = 120              # terminal wait overall cap per tool (long-running)
     poll_interval_s: float = 1.0           # polling interval when status == pending
-    protect_prefixes: Tuple[str, ...] = ("[tool:raw", "[tool:errors]")
+    protect_prefixes: Tuple[str, ...] = ("[tool:raw", "[tool:errors]", "[require:classify]")  # ⬅️ add this
     terminal_states: Tuple[str, ...] = ("succeeded", "failed", "error", "done")
 
 S = Settings()
@@ -61,6 +61,8 @@ S = Settings()
 _cfg = get_llm_config()
 OPENAI_MODEL = _cfg.text_model if _cfg else os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 llm = ChatOpenAI(model=OPENAI_MODEL)
+
+QuestionType = Literal["Tax_Filing", "Tax_Refund", "Tax_Compliance", "General_Other"]
 
 # ==========================================================
 # Shared State definition (must match engine/rag.py)
@@ -88,6 +90,12 @@ class QAState(TypedDict, total=False):
 
     answer: str
     timings: Dict[str, float]
+
+    # ✅ Classification (now explicitly part of the state)
+    question_type: NotRequired[List[QuestionType]]
+
+    # Optional extra metadata to merge into Chat.meta
+    meta_extra: NotRequired[Dict[str, Any]]
 
 
 # ==========================================================
@@ -532,12 +540,11 @@ async def executor_node(state: QAState) -> QAState:
 # ==========================================================
 async def stream_answer(state: QAState, on_sentence) -> QAState:
     """
-    Stream final answer generation from the model, injecting tool feedback and context.
-    Tool blocks are injected as protected messages and never truncated.
+    Stream final answer generation, injecting tool feedback/context.
+    Ensures any trailing [[CLASSIFY]] JSON never leaks to the user stream.
     """
     base_messages = list(state.get("__planner_msgs__") or [])
     if not base_messages:
-        # Fallback: minimally reconstruct prompt
         sys = _fallback_system_prompt(state)
         base_messages = [SystemMessage(content=sys)]
     else:
@@ -546,7 +553,20 @@ async def stream_answer(state: QAState, on_sentence) -> QAState:
     tfb = (state.get("tool_feedbacks") or "").strip()
     tool_blocks = list(state.get("tool_outputs") or [])
 
-    # Compose with protection
+    # NEW: hard-require a classification line at the very end of the model output.
+    # Marked with a protected prefix so assembly will never drop it.
+    classify_instruction = (
+        "[require:classify]<<<\n"
+        "### Classification\n"
+        "At the very end of your message, append exactly one line in this format:\n"
+        '[[CLASSIFY]] {"question_type": ["Tax_Filing" | "Tax_Refund" | "Tax_Compliance" | "General_Other"]}\n'
+        "- Include one or more labels as an array. If unsure, include \"General_Other\".\n"
+        "- Do not add any other text after this JSON line.\n"
+        ">>>"
+    )
+    # Append as a SystemMessage so it’s the last instruction the model sees.
+    base_messages.append(SystemMessage(content=classify_instruction))
+
     final_messages = _assemble_messages_with_protection(
         base_messages=base_messages,
         tool_summaries=tfb,
@@ -559,15 +579,34 @@ async def stream_answer(state: QAState, on_sentence) -> QAState:
         c = getattr(m, "content", "")
         log.debug("[stream] msg[%02d] %s tok=%d %s", i, m.__class__.__name__, count_tokens(m), _preview("content", c, 180))
 
-    full, buf = "", ""
+    full_raw, buf = "", ""
+    carry_partial: Optional[str] = None
+    collected_types: Optional[List[str]] = None
+    raw_cls: Optional[dict] = None
+
     try:
         async for chunk in llm.astream(final_messages, tools=[], tool_choice="none"):
             content = getattr(chunk, "content", "") or ""
             if not content:
                 continue
-            full += content
+
+            full_raw += content
             buf += content
-            sents, buf = extract_sentences(buf)
+
+            sents, buf, qtypes, raw = strip_and_split_streaming(buf, carry_partial=carry_partial)
+
+            # Track partial classify region (if any)
+            if "[[CLASSIFY]]" in buf and qtypes is None:
+                # keep only the last appearance as the partial tail
+                idx = buf.rfind("[[CLASSIFY]]")
+                carry_partial = buf[idx:]
+            else:
+                carry_partial = None
+
+            if qtypes:
+                collected_types = qtypes
+                raw_cls = raw
+
             for s in sents:
                 s = s.strip()
                 if s:
@@ -575,18 +614,38 @@ async def stream_answer(state: QAState, on_sentence) -> QAState:
                         await on_sentence(s)
                     except Exception:
                         log.exception("[generate] on_sentence failed; continuing")
+
+        # Final flush on remaining buffer (still suppress classify)
         if buf.strip():
-            try:
-                await on_sentence(buf.strip())
-            except Exception:
-                log.exception("[generate] on_sentence(final) failed; continuing")
+            sents, buf2, qtypes, raw = strip_and_split_streaming(buf, carry_partial=carry_partial)
+            if qtypes:
+                collected_types = qtypes
+                raw_cls = raw
+            for s in sents:
+                s = s.strip()
+                if s:
+                    try:
+                        await on_sentence(s)
+                    except Exception:
+                        log.exception("[generate] on_sentence(final) failed; continuing")
+            buf = buf2
     except Exception:
         log.exception("[generate] streaming failed")
-        if not full:
-            full = "Sorry, I hit an error while generating the response."
+        if not full_raw:
+            full_raw = "Sorry, I hit an error while generating the response."
 
-    state["answer"] = full.strip() or "I don’t have enough information to answer that."
-    log.info("[stream] answer_len=%d", len(state["answer"]))
+    # Final pass: strip any trailing classify from the complete raw
+    clean_text, final_types, raw_final = extract_question_types(full_raw)
+
+    # Prefer types detected mid-stream (earlier) if available
+    qtypes = collected_types or final_types
+    if qtypes:
+        state["question_type"] = qtypes
+    if raw_cls or raw_final:
+        state.setdefault("meta_extra", {})["raw_question_type"] = raw_cls or raw_final
+
+    state["answer"] = (clean_text or full_raw).strip() or "I don’t have enough information to answer that."
+    log.info("[stream] answer_len=%d qtypes=%s", len(state["answer"]), qtypes or [])
     return state
 
 
@@ -615,9 +674,27 @@ async def n_persist(state: QAState) -> QAState:
         "tool_errors": state.get("tool_errors") or [],
         "retrieved": len(state.get("hits") or []),
         "response_time_ms": response_time_ms,
-        "timings": timings,
-        "model": OPENAI_MODEL,
+        "timings": timings
     }
+
+    # --- Normalize & default question_type ---
+    qtypes = state.get("question_type")
+
+    # Coerce to list
+    if isinstance(qtypes, str):
+        qtypes = [qtypes]
+    elif not isinstance(qtypes, (list, tuple)):
+        qtypes = list(qtypes or [])  # handles None → []
+
+    # Filter to allowed; default if empty
+    qtypes = [t for t in qtypes if t in ALLOWED_QUESTION_TYPES] or ["General_Other"]
+
+    # Always include question_type in meta (now guaranteed non-empty)
+    meta["question_type"] = qtypes
+
+    # Merge any extra metadata (e.g., raw classify JSON)
+    if state.get("meta_extra"):
+        meta.update(state["meta_extra"])
 
     @sync_to_async
     def _write():

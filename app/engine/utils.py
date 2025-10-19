@@ -10,19 +10,6 @@ from agent.models import Agent
 
 log = logging.getLogger(__name__)
 
-# ---------- sentence splitting ----------
-_ABBR = {"mr.","mrs.","ms.","dr.","prof.","sr.","jr.","st.","vs.","etc.","e.g.","i.e.","a.m.","p.m.","u.s.","u.k.","no.","inc.","dept.","fig."}
-_SENTENCE_END_RE = regex.compile(
-    r"""(?<!\b(?:{}))(?<=[.!?؟。！？])(?=\s|["')\]]|$)""".format("|".join(regex.escape(a[:-1]) for a in _ABBR)),
-    flags=regex.VERBOSE | regex.IGNORECASE,
-)
-
-def extract_sentences(buffer: str) -> Tuple[List[str], str]:
-    if not buffer.strip():
-        return [], ""
-    parts = _SENTENCE_END_RE.split(buffer)
-    parts = [p.strip() for p in parts if p.strip()]
-    return (parts[:-1], parts[-1]) if len(parts) > 1 else ([], buffer)
 
 # ---------- text helpers ----------
 def _snippet(text: Optional[str], n: int = 320) -> str:
@@ -111,6 +98,15 @@ def make_agent_preamble(
         "### Response Style\n"
         "Answer concisely and factually. Prefer exact names, numbers, and dates. "
         "If information is missing, say so clearly and briefly."
+    )
+
+    # NEW: classification instruction (invisible to user; we'll strip it)
+    lines.append(
+        "### Classification\n"
+        "At the very **end** of your message, append exactly one line in this format:\n"
+        '[[CLASSIFY]] {"question_type": ["Tax_Filing" | "Tax_Refund" | "Tax_Compliance" | "General_Other"]}\n'
+        "- Include one or more labels as an array. If unsure, include \"General_Other\".\n"
+        "- Do not add any other text after this JSON line."
     )
 
     return "\n\n".join(lines).strip()

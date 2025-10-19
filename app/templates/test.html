@@ -9,30 +9,50 @@
   <style>
     .log { scrollbar-width: thin; }
     textarea { resize: none; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono","Courier New", monospace; }
+    .mono { font-family: ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace; }
+    .json pre { white-space: pre-wrap; word-wrap: break-word; }
+    .btn { @apply rounded px-3 py-2 text-white; }
+    .btn-ghost { @apply rounded px-3 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200; }
+    .kbd { @apply inline-flex items-center rounded border bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium border-slate-200 text-slate-600; }
   </style>
 </head>
 <body class="bg-slate-50 min-h-screen">
-  <div class="mx-auto max-w-5xl p-4">
-    <header class="mb-4">
-      <h1 class="text-2xl font-semibold text-slate-900">Chat Console</h1>
-      <p class="text-slate-500 text-sm">
-        Test the <span class="mono">/ws/chat/</span> WebSocket and load Visitor history from <span class="mono">/api/visitors/&lt;thread_id&gt;/</span>.
-      </p>
+  <div class="mx-auto max-w-7xl p-4">
+    <!-- Header -->
+    <header class="mb-4 flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-semibold text-slate-900">Chat Console</h1>
+        <p class="text-slate-500 text-sm">
+          Test <span class="mono">/ws/chat/</span> and REST APIs under <span class="mono">/api/*</span>. Export transcripts as PDF/ZIP.
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnClearLogs" class="btn-ghost">Clear logs</button>
+        <button id="btnCopyLogs" class="btn-ghost">Copy logs</button>
+      </div>
     </header>
 
-    <!-- Connection config -->
+    <!-- Inputs -->
     <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mb-5">
       <div class="grid gap-3 md:grid-cols-12">
-        <div class="md:col-span-4">
+        <div class="md:col-span-3">
           <label class="text-xs font-medium text-slate-600">Agent bot_id (UUID)</label>
           <input id="botId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
         </div>
-        <div class="md:col-span-4">
+        <div class="md:col-span-3">
           <label class="text-xs font-medium text-slate-600">Visitor thread_id</label>
           <input id="threadId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="user_ab12cd34ef56gh78">
         </div>
-        <div class="md:col-span-2">
+        <div class="md:col-span-3">
+          <label class="text-xs font-medium text-slate-600">External user id</label>
+          <input id="externalUserId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="partner_user_42">
+        </div>
+        <div class="md:col-span-3">
+          <label class="text-xs font-medium text-slate-600">Chat ID</label>
+          <input id="chatId" type="number" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="123">
+        </div>
+
+        <div class="md:col-span-3">
           <label class="text-xs font-medium text-slate-600">Website language</label>
           <select id="websiteLanguage" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500">
             <option value="en" selected>English</option>
@@ -40,48 +60,111 @@
             <option value="fr">French</option>
           </select>
         </div>
-        <div class="md:col-span-2">
-          <label class="text-xs font-medium text-slate-600">API Key (for history only)</label>
+        <div class="md:col-span-3">
+          <label class="text-xs font-medium text-slate-600">API Key</label>
           <input id="apiKey" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="Api-Key value">
         </div>
-      </div>
-      <div class="mt-3 flex flex-wrap gap-2 items-center justify-between">
-        <div class="flex gap-2 items-center">
-          <button id="connectBtn" class="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">Connect</button>
+        <div class="md:col-span-6 flex items-end gap-2">
+          <button id="connectBtn" class="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">Connect WS</button>
           <button id="disconnectBtn" class="rounded-lg bg-slate-200 px-4 py-2 text-slate-800 hover:bg-slate-300" disabled>Disconnect</button>
-        </div>
-        <div class="flex gap-3 items-center text-sm">
-          <label class="inline-flex items-center gap-2 text-slate-700">
+          <label class="inline-flex items-center gap-2 text-slate-700 text-sm ml-2">
             <input id="muteAudio" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
             <span>Mute audio (disable TTS)</span>
           </label>
-          <span id="wsStatus" class="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
+          <span id="wsStatus" class="ml-auto inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
             <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> disconnected
           </span>
         </div>
       </div>
     </section>
 
-    <!-- History -->
+    <!-- Actions -->
     <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mb-5">
-      <div class="flex justify-between mb-3">
-        <h2 class="text-sm font-medium text-slate-700">Visitor History</h2>
-        <div class="flex gap-2">
-          <button id="loadHistoryBtn" class="rounded bg-slate-800 px-3 py-1.5 text-white hover:bg-slate-900">Load</button>
-          <button id="prevPageBtn" class="rounded bg-slate-100 px-3 py-1.5 text-slate-700 hover:bg-slate-200" disabled>Prev</button>
-          <button id="nextPageBtn" class="rounded bg-slate-100 px-3 py-1.5 text-slate-700 hover:bg-slate-200" disabled>Next</button>
+      <div class="grid md:grid-cols-12 gap-2">
+        <div class="md:col-span-3">
+          <div class="text-xs text-slate-500 mb-1">Agent</div>
+          <button id="btnGetAgent" class="w-full rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900">Get Agent</button>
+        </div>
+        <div class="md:col-span-3">
+          <div class="text-xs text-slate-500 mb-1">Visitor Creation</div>
+          <button id="btnCreateVisitor" class="w-full rounded bg-emerald-600 px-3 py-2 text-white hover:bg-emerald-700">Create Visitor</button>
+        </div>
+        <div class="md:col-span-3">
+          <div class="text-xs text-slate-500 mb-1">Visitors (Paginated)</div>
+          <button id="btnListVisitors" class="w-full rounded bg-indigo-600 px-3 py-2 text-white hover:bg-indigo-700">List Visitors</button>
+        </div>
+        <div class="md:col-span-3">
+          <div class="text-xs text-slate-500 mb-1">Visitor Detail + Chats</div>
+          <button id="btnVisitorDetail" class="w-full rounded bg-sky-600 px-3 py-2 text-white hover:bg-sky-700">Fetch Visitor</button>
         </div>
       </div>
-      <div id="historyLog" class="log max-h-[250px] overflow-y-auto text-sm text-slate-700 whitespace-pre-wrap"></div>
+
+      <div class="grid md:grid-cols-12 gap-2 mt-4">
+        <div class="md:col-span-4">
+          <div class="text-xs text-slate-500 mb-1">Export by Visitor</div>
+          <button id="btnExportVisitor" class="w-full rounded bg-rose-600 px-3 py-2 text-white hover:bg-rose-700">Export (thread_id + bot_id)</button>
+        </div>
+        <div class="md:col-span-4">
+          <div class="text-xs text-slate-500 mb-1">Export by ApiUser</div>
+          <button id="btnExportUser" class="w-full rounded bg-amber-600 px-3 py-2 text-white hover:bg-amber-700">Export (external_user_id + bot_id)</button>
+        </div>
+        <div class="md:col-span-4">
+          <div class="text-xs text-slate-500 mb-1">Export Single Chat</div>
+          <button id="btnExportChat" class="w-full rounded bg-teal-600 px-3 py-2 text-white hover:bg-teal-700">Export (chat_id + bot_id)</button>
+        </div>
+      </div>
     </section>
 
-    <!-- Chat area -->
-    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 flex flex-col h-[60vh]">
-      <div id="chatLog" class="log flex-1 space-y-3 overflow-y-auto p-4"></div>
-      <form id="chatForm" class="flex gap-2 p-3 border-t">
-        <textarea id="chatInput" rows="1" class="flex-1 rounded-xl border border-slate-300 p-3 focus:ring-2 focus:ring-blue-500" placeholder="Type a message…"></textarea>
-        <button id="sendBtn" type="submit" class="rounded-xl bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" disabled>Send</button>
-      </form>
+    <!-- Results & Chat -->
+    <div class="grid lg:grid-cols-2 gap-5">
+      <!-- Results (tables + pagination) -->
+      <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-medium text-slate-700">Results</h2>
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-slate-500">Page size</label>
+            <select id="pageSize" class="rounded border border-slate-300 p-1 text-sm">
+              <option>10</option>
+              <option>20</option>
+              <option>50</option>
+              <option>100</option>
+            </select>
+          </div>
+        </div>
+        <div id="resultsInfo" class="text-xs text-slate-500 mb-2"></div>
+        <div id="resultsTable" class="overflow-x-auto rounded border border-slate-200"></div>
+
+        <!-- Pagination footer (shared) -->
+        <div class="mt-3 flex items-center justify-between">
+          <div class="text-xs text-slate-500" id="resultsSummary"></div>
+          <div class="flex items-center gap-2">
+            <button id="btnPrev" class="btn-ghost" disabled>Prev</button>
+            <button id="btnNext" class="btn-ghost" disabled>Next</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Chat area -->
+      <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 flex flex-col h-[68vh]">
+        <div id="chatLog" class="log flex-1 space-y-3 overflow-y-auto p-4"></div>
+        <form id="chatForm" class="flex gap-2 p-3 border-t">
+          <textarea id="chatInput" rows="1" class="flex-1 rounded-xl border border-slate-300 p-3 focus:ring-2 focus:ring-blue-500" placeholder="Type a message… (Enter to send)"></textarea>
+          <button id="sendBtn" type="submit" class="rounded-xl bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" disabled>Send</button>
+        </form>
+      </section>
+    </div>
+
+    <!-- JSON log -->
+    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mt-5">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-sm font-medium text-slate-700">JSON Log</h2>
+        <div class="flex items-center gap-2 text-xs">
+          <label class="inline-flex gap-1 items-center"><input type="checkbox" id="logFilterGET"> GET</label>
+          <label class="inline-flex gap-1 items-center"><input type="checkbox" id="logFilterPOST" checked> POST</label>
+          <label class="inline-flex gap-1 items-center"><input type="checkbox" id="logFilterEXPORT" checked> EXPORT</label>
+        </div>
+      </div>
+      <div id="jsonLog" class="json mono text-xs text-slate-800 max-h-[260px] overflow-y-auto bg-slate-50 p-3 rounded-lg border border-slate-200"></div>
     </section>
   </div>
 
@@ -90,62 +173,93 @@
   <script>
     const $ = (s) => document.querySelector(s);
     const nowLocal = () => new Date().toLocaleString();
+    const escapeHTML = (s) => (s||'').replace(/[&<>]/g, (c)=>({ '&':'&amp;','<':'&lt;','>':'&gt;' }[c]));
+    const toJSON = async (res) => { try { return await res.json(); } catch { return {}; } };
 
-    const setBadge = (connected) => {
-      const el = $('#wsStatus');
-      el.innerHTML = `<span class="h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-500'} inline-block"></span> ${connected ? 'connected' : 'disconnected'}`;
-      el.classList.toggle('bg-emerald-100', connected);
-      el.classList.toggle('bg-slate-200', !connected);
+    // --- Toasts ---
+    function toast(msg, ok=true){
+      const el = document.createElement('div');
+      el.className = `fixed right-4 top-4 z-50 rounded-lg px-3 py-2 text-sm shadow ${
+        ok ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+      }`;
+      el.textContent = msg;
+      document.body.appendChild(el);
+      setTimeout(()=>{ el.remove(); }, 1600);
+    }
+
+    // --- JSON Log ---
+    const logState = { GET:true, POST:true, EXPORT:true };
+    $('#logFilterGET').onchange = (e)=>{ logState.GET = e.target.checked; };
+    $('#logFilterPOST').onchange = (e)=>{ logState.POST = e.target.checked; };
+    $('#logFilterEXPORT').onchange = (e)=>{ logState.EXPORT = e.target.checked; };
+
+    function logJSON(tag, obj, kind='GET'){
+      if (!logState[kind]) return;
+      const el = $('#jsonLog');
+      const block = document.createElement('div');
+      block.className = 'mb-3';
+      block.innerHTML = `<div class="text-slate-500 mb-1">${escapeHTML(tag)}</div><pre>${escapeHTML(JSON.stringify(obj, null, 2))}</pre>`;
+      el.prepend(block);
+    }
+    $('#btnClearLogs').onclick = ()=>{ $('#jsonLog').innerHTML=''; };
+    $('#btnCopyLogs').onclick = async ()=>{
+      const text = Array.from($('#jsonLog').querySelectorAll('pre')).map(p=>p.textContent).join('\n\n');
+      await navigator.clipboard.writeText(text || '');
+      toast('Logs copied');
     };
 
-    const appendMsg = (role, text, timings=null) => {
-      const log = $('#chatLog');
-      const div = document.createElement('div');
-      const side = role === 'user' ? 'justify-end' : role === 'agent' ? 'justify-start' : 'justify-center';
-      div.className = `flex ${side}`;
-      let html;
-      if (role === 'system') html = `<div class="text-xs italic text-slate-500">${text}</div>`;
-      else {
-        const bubble = role === 'user' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-900';
-        const label = role === 'user' ? 'You' : 'Agent';
-        html = `
-          <div class="max-w-[80%] rounded-2xl px-4 py-2 ${bubble} shadow-sm prose prose-sm">
-            <div class="text-[10px] opacity-70 mb-1">${label}</div>
-            <div class="markdown">${marked.parse(text || '')}</div>
-            ${timings ? `<div class="mt-2 text-[10px] text-slate-500">⏱ ${JSON.stringify(timings)}</div>` : ''}
-          </div>`;
-      }
-      div.innerHTML = html;
-      log.appendChild(div);
-      log.scrollTop = log.scrollHeight;
-    };
-
-    // Audio helpers
+    // --- WebSocket UI ---
     const audioQueue=[], audioEl=$('#audioPlayer'); let playing=false;
+    function b64ToBlob(b64,mime='audio/mpeg'){const bytes=atob(b64);const buf=new Uint8Array(bytes.length);for(let i=0;i<bytes.length;i++)buf[i]=bytes.charCodeAt(i);return new Blob([buf],{type:mime});}
     function queueAudio(b64){ const blob=b64ToBlob(b64); const url=URL.createObjectURL(blob); audioQueue.push(url); playNextAudio(); }
     function playNextAudio(){ if(playing||!audioQueue.length)return; playing=true; const url=audioQueue.shift(); audioEl.src=url;
       audioEl.onended=()=>{URL.revokeObjectURL(url);playing=false;playNextAudio();};
       audioEl.onerror=()=>{URL.revokeObjectURL(url);playing=false;playNextAudio();};
       audioEl.play().catch(()=>{}); }
-    function b64ToBlob(b64,mime='audio/mpeg'){const bytes=atob(b64);const buf=new Uint8Array(bytes.length);for(let i=0;i<bytes.length;i++)buf[i]=bytes.charCodeAt(i);return new Blob([buf],{type:mime});}
 
-    // WebSocket
     let ws=null;
     function wsUrl(){
       const proto=location.protocol==='https:'?'wss':'ws';
       return `${proto}://${location.host}/ws/chat/?bot_id=${encodeURIComponent($('#botId').value)}&thread_id=${encodeURIComponent($('#threadId').value)}&website_language=${encodeURIComponent($('#websiteLanguage').value)}`;
     }
+    function setBadge(connected){
+      const el = $('#wsStatus');
+      el.innerHTML = `<span class="h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-500'} inline-block"></span> ${connected ? 'connected' : 'disconnected'}`;
+      el.classList.toggle('bg-emerald-100', connected);
+      el.classList.toggle('bg-slate-200', !connected);
+    }
+    function appendMsg(role, text, timings=null){
+      const log = $('#chatLog');
+      const div = document.createElement('div');
+      const side = role === 'user' ? 'justify-end' : role === 'agent' ? 'justify-start' : 'justify-center';
+      div.className = `flex ${side}`;
+      let html;
+      if (role === 'system') html = `<div class="text-xs italic text-slate-500">${escapeHTML(text)}</div>`;
+      else {
+        const bubble = role === 'user' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-900';
+        const label = role === 'user' ? 'You' : 'Agent';
+        html = `
+          <div class="max-w-[85%] rounded-2xl px-4 py-2 ${bubble} shadow-sm prose prose-sm">
+            <div class="text-[10px] opacity-70 mb-1">${label}</div>
+            <div class="markdown">${marked.parse(text || '')}</div>
+            ${timings ? `<div class="mt-2 text-[10px] text-slate-500">⏱ ${escapeHTML(JSON.stringify(timings))}</div>` : ''}
+          </div>`;
+      }
+      div.innerHTML = html;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
 
-    function connectChat(){
+    $('#connectBtn').onclick=(e)=>{e.preventDefault();
       const bot=$('#botId').value.trim(), thr=$('#threadId').value.trim();
-      if(!bot||!thr){alert('bot_id and thread_id required');return;}
+      if(!bot||!thr){toast('bot_id and thread_id required', false);return;}
       ws=new WebSocket(wsUrl());
-      ws.onopen=()=>{ setBadge(true); appendMsg('system','Connected.'); ws.send(JSON.stringify({type:'user_interacted'})); $('#sendBtn').disabled=false; $('#disconnectBtn').disabled=false; };
+      ws.onopen=()=>{ setBadge(true); appendMsg('system','Connected.'); ws.send(JSON.stringify({type:'user_interacted'})); $('#sendBtn').disabled=false; $('#disconnectBtn').disabled=false; toast('WS connected'); };
       ws.onmessage=(evt)=>{
         const msg=JSON.parse(evt.data||'{}');
         switch(msg.type){
           case 'welcome_text': appendMsg('agent', msg.text); break;
-          case 'text_query':   appendMsg('user', msg.text); break;       // rely on server echo to avoid duplicates
+          case 'text_query':   appendMsg('user', msg.text); break; // rely on server echo
           case 'text_response': appendMsg('agent', msg.text); break;
           case 'audio_response': if(!$('#muteAudio').checked && msg.audio) queueAudio(msg.audio); break;
           case 'response_done': appendMsg('agent', msg.answer||'', msg.timings); break;
@@ -153,82 +267,183 @@
           case 'error': appendMsg('system','Error: '+(msg.message||'unknown')); break;
         }
       };
-      ws.onclose=()=>{ setBadge(false); appendMsg('system','Disconnected.'); $('#sendBtn').disabled=true; $('#disconnectBtn').disabled=true; };
+      ws.onclose=()=>{ setBadge(false); appendMsg('system','Disconnected.'); $('#sendBtn').disabled=true; $('#disconnectBtn').disabled=true; toast('WS disconnected', false); };
       ws.onerror=()=>appendMsg('system','WebSocket error.');
-    }
-    function disconnectChat(){ if(ws){ws.close();ws=null;} }
+    };
+    $('#disconnectBtn').onclick=(e)=>{e.preventDefault(); if(ws){ws.close(); ws=null;} };
 
-    // Visitor history
-    let nextPageUrl=null, prevPageUrl=null;
-
-    async function loadHistory(urlOrPage=1){
-      const key=$('#apiKey').value.trim();
-      if(!key){ appendMsg('system','API key required to load history'); return; }
-      const thr=$('#threadId').value.trim();
-      if(!thr){ appendMsg('system','thread_id required'); return; }
-
-      // Build URL: accept a fully-qualified next/prev URL OR a page number
-      let url;
-      if (typeof urlOrPage === 'string' && (urlOrPage.startsWith('http://') || urlOrPage.startsWith('https://'))) {
-        url = urlOrPage;
-      } else {
-        const page = Number(urlOrPage) || 1;
-        url = `${location.origin}/api/visitors/${encodeURIComponent(thr)}/?page=${page}&page_size=10`;
-      }
-
-      const res = await fetch(url, { headers: { Authorization: `Api-Key ${key}` } });
-      if(!res.ok){ appendMsg('system',`History load failed: HTTP ${res.status}`); return; }
-
-      const payload = await res.json();
-      const page = payload && payload.data ? payload.data : null;
-      if (!page) { appendMsg('system','Unexpected response shape.'); return; }
-
-      // page.results is the Visitor object (not an array)
-      const visitor = page.results || {};
-      nextPageUrl = page.next || null;
-      prevPageUrl = page.previous || null;
-
-      $('#nextPageBtn').disabled = !nextPageUrl;
-      $('#prevPageBtn').disabled = !prevPageUrl;
-
-      const chats = (visitor.chats || []).slice().reverse(); // oldest first
-      const log = $('#historyLog');
-      log.innerHTML = '';
-      chats.forEach(c=>{
-        const role = c.role || 'user';
-        const text = c.text || c.query || '';
-        const ts = c.created_at || '';
-        log.innerHTML += `
-          <div class='mb-2'>
-            <b>${role}</b>: ${marked.parse(text)}
-            <span class='text-[10px] text-slate-400'>${ts}</span>
-          </div>`;
-      });
-
-      if (!chats.length) {
-        log.innerHTML = `<div class='text-slate-400 text-sm'>No chats for this page.</div>`;
-      }
-    }
-
-    // events
-    $('#connectBtn').onclick=(e)=>{e.preventDefault();connectChat();};
-    $('#disconnectBtn').onclick=(e)=>{e.preventDefault();disconnectChat();};
-    $('#loadHistoryBtn').onclick=(e)=>{e.preventDefault();loadHistory(1);};
-    $('#nextPageBtn').onclick=(e)=>{e.preventDefault(); if(nextPageUrl) loadHistory(nextPageUrl); };
-    $('#prevPageBtn').onclick=(e)=>{e.preventDefault(); if(prevPageUrl) loadHistory(prevPageUrl); };
-
-    // On submit: send only; do NOT append locally to avoid duplicates
     $('#chatForm').onsubmit=(e)=>{
       e.preventDefault();
       if(!ws||ws.readyState!==1) return;
       const text=$('#chatInput').value.trim();
       if(!text) return;
-      ws.send(JSON.stringify({
-        type:'text_query',
-        text,
-        local_time: nowLocal(),
-        muteAudio: $('#muteAudio').checked
-      }));
+      ws.send(JSON.stringify({ type:'text_query', text, local_time: nowLocal(), muteAudio: $('#muteAudio').checked }));
+      $('#chatInput').value = '';
+    };
+
+    // --- REST helpers ---
+    async function apiGET(url, tag='GET'){
+      const key=$('#apiKey').value.trim(); if(!key){ toast('API key required', false); return null; }
+      const res = await fetch(url, { headers: { Authorization: `Api-Key ${key}` }});
+      const ctype = res.headers.get('Content-Type') || '';
+      if (!ctype.includes('application/json')) { toast(`Unexpected content-type: ${ctype}`, false); return null; }
+      const payload = await res.json();
+      logJSON(`${tag} ${url}`, payload, 'GET');
+      if (payload.status && payload.status !== 'success') toast(`${payload.status}: ${payload.message || 'error'}`, false);
+      return payload;
+    }
+    async function apiPOST(url, body, tag='POST'){
+      const key=$('#apiKey').value.trim(); if(!key){ toast('API key required', false); return null; }
+      const res = await fetch(url, { method:'POST', headers: { 'Content-Type':'application/json', Authorization: `Api-Key ${key}` }, body: JSON.stringify(body) });
+      const payload = await toJSON(res);
+      logJSON(`${tag} ${url}`, payload, 'POST');
+      if (!res.ok || (payload.status && payload.status !== 'success')) { toast(`${payload.status || 'HTTP '+res.status}: ${payload.message || 'error'}`, false); }
+      else toast('OK');
+      return payload;
+    }
+    async function downloadBinary(path){
+      const key=$('#apiKey').value.trim(); if(!key){ toast('API key required', false); return; }
+      const res = await fetch(path, { headers: { Authorization: `Api-Key ${key}` }});
+      const ctype = res.headers.get('Content-Type') || '';
+      if (ctype.includes('application/json')) {
+        const payload = await res.json(); logJSON(`EXPORT ${path}`, payload, 'EXPORT');
+        toast(`${payload.status || 'error'}: ${payload.message || 'Export failed'}`, false);
+        return;
+      }
+      if (!res.ok) { toast(`HTTP ${res.status} during export`, false); return; }
+      const dispo = res.headers.get('Content-Disposition') || '';
+      const filename = (dispo.match(/filename="([^"]+)"/)||[])[1] || 'download';
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
+      setTimeout(()=>URL.revokeObjectURL(url), 1500);
+      toast('Downloaded');
+    }
+
+    // --- Results table + pagination (shared for all list endpoints) ---
+    const pager = { next:null, prev:null, total:0, lastTag:'' };
+
+    function renderTable(tag, page){
+      pager.lastTag = tag;
+      const container = $('#resultsTable');
+      container.innerHTML = '';
+      $('#resultsInfo').textContent = '';
+      $('#resultsSummary').textContent = '';
+
+      if (!page) { container.innerHTML = `<div class="p-3 text-sm text-slate-500">No data.</div>`; return; }
+
+      // Our API shape: { count, next, previous, results }
+      const count = page.count ?? 0;
+      pager.next = page.next || null;
+      pager.prev = page.previous || null;
+      pager.total = count;
+
+      $('#btnNext').disabled = !pager.next;
+      $('#btnPrev').disabled = !pager.prev;
+
+      const results = page.results;
+      if (!results || (Array.isArray(results) && results.length===0)) {
+        container.innerHTML = `<div class="p-3 text-sm text-slate-500">No results.</div>`;
+        $('#resultsSummary').textContent = `0 of ${count} items`;
+        return;
+      }
+
+      // If it's NOT array, treat as object with a "chats" list (Visitor detail)
+      let rows = [], columns = [];
+      if (Array.isArray(results)) {
+        // Visitors list (array of visitors)
+        columns = ["thread_id","created_at"];
+        rows = results.map(v => [v.thread_id, v.created_at]);
+        $('#resultsInfo').textContent = 'Visitors';
+      } else {
+        // Visitor detail: results is the Visitor object with paginated "chats" already applied
+        const visitor = results;
+        const chats = visitor.chats || [];
+        columns = ["id","query","answer","question_type","created_at"];
+        rows = chats.map(c => [
+          c.id,
+          (c.query || '').slice(0,120),
+          (c.answer || '').slice(0,120),
+          // prefer top-level question_type; else meta.question_type
+          Array.isArray(c.question_type) ? c.question_type.join(', ') : (
+            (c.meta && Array.isArray(c.meta.question_type)) ? c.meta.question_type.join(', ') : ''
+          ),
+          c.created_at
+        ]);
+        $('#resultsInfo').innerHTML = `Visitor <span class="mono">${escapeHTML(visitor.thread_id)}</span> — Chats`;
+      }
+
+      // Build table
+      let html = `<table class="min-w-full text-sm">
+        <thead class="bg-slate-50">
+          <tr>${columns.map(c=>`<th class="px-3 py-2 text-left font-semibold text-slate-700">${escapeHTML(c)}</th>`).join('')}</tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          ${rows.map(r=>`<tr>${r.map(cell=>`<td class="px-3 py-2 align-top">${escapeHTML(String(cell ?? ''))}</td>`).join('')}</tr>`).join('')}
+        </tbody>
+      </table>`;
+      container.innerHTML = html;
+
+      // Summary
+      const showing = Array.isArray(results) ? results.length : (results.chats || []).length;
+      $('#resultsSummary').textContent = `${showing} shown • total ${count}`;
+    }
+
+    async function loadPage(url){
+      const payload = await apiGET(url, pager.lastTag || 'GET');
+      if (!payload) return;
+      const data = payload.data || {};
+      renderTable(pager.lastTag, data);
+    }
+
+    $('#btnPrev').onclick = (e)=>{ e.preventDefault(); if (pager.prev) loadPage(pager.prev); };
+    $('#btnNext').onclick = (e)=>{ e.preventDefault(); if (pager.next) loadPage(pager.next); };
+
+    // --- Endpoint buttons ---
+    $('#btnGetAgent').onclick = async () => {
+      const bot=$('#botId').value.trim(); if(!bot){toast('bot_id required', false);return;}
+      const payload = await apiGET(`${location.origin}/api/agents/${encodeURIComponent(bot)}/`, 'AGENT');
+      // Agent is a single object → just log; not tabular
+    };
+
+    $('#btnCreateVisitor').onclick = async () => {
+      const bot=$('#botId').value.trim(); const ext=$('#externalUserId').value.trim();
+      if(!bot||!ext){toast('bot_id and external_user_id required', false);return;}
+      await apiPOST(`${location.origin}/api/visitors/create/`, { external_user_id: ext, bot_id: bot }, 'CREATE');
+    };
+
+    $('#btnListVisitors').onclick = async () => {
+      const bot=$('#botId').value.trim(); const ext=$('#externalUserId').value.trim();
+      if(!bot||!ext){toast('bot_id and external_user_id required', false);return;}
+      const size = Number($('#pageSize').value) || 10;
+      const payload = await apiGET(`${location.origin}/api/visitors/?external_user_id=${encodeURIComponent(ext)}&bot_id=${encodeURIComponent(bot)}&page=1&page_size=${size}`, 'VISITORS');
+      if (!payload) return;
+      renderTable('VISITORS', payload.data);
+    };
+
+    $('#btnVisitorDetail').onclick = async () => {
+      const thr=$('#threadId').value.trim(); if(!thr){toast('thread_id required', false);return;}
+      const size = Number($('#pageSize').value) || 10;
+      const payload = await apiGET(`${location.origin}/api/visitors/${encodeURIComponent(thr)}/?page=1&page_size=${size}`, 'VISITOR');
+      if (!payload) return;
+      renderTable('VISITOR', payload.data);
+    };
+
+    // --- Exports ---
+    $('#btnExportVisitor').onclick = async () => {
+      const bot=$('#botId').value.trim(); const thr=$('#threadId').value.trim();
+      if(!bot||!thr){toast('bot_id and thread_id required', false);return;}
+      await downloadBinary(`/api/exports/chats/?bot_id=${encodeURIComponent(bot)}&thread_id=${encodeURIComponent(thr)}`);
+    };
+    $('#btnExportUser').onclick = async () => {
+      const bot=$('#botId').value.trim(); const ext=$('#externalUserId').value.trim();
+      if(!bot||!ext){toast('bot_id and external_user_id required', false);return;}
+      await downloadBinary(`/api/exports/chats/?bot_id=${encodeURIComponent(bot)}&external_user_id=${encodeURIComponent(ext)}`);
+    };
+    $('#btnExportChat').onclick = async () => {
+      const bot=$('#botId').value.trim(); const cid=$('#chatId').value.trim();
+      if(!bot||!cid){toast('bot_id and chat_id required', false);return;}
+      await downloadBinary(`/api/exports/chats/?bot_id=${encodeURIComponent(bot)}&chat_id=${encodeURIComponent(cid)}`);
     };
   </script>
 </body>
