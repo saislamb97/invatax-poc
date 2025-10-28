@@ -59,7 +59,6 @@ django-elasticsearch-dsl==9.0
 django-filter==25.1
 django-kafka==0.13.0
 django-markdown-deux==1.0.6
-django-simpleui==2025.6.24
 django-storages==1.14.6
 django-temporalio==1.4.0
 django-timezone-field==7.1

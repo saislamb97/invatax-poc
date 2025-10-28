@@ -61,8 +61,6 @@ CACHE_TTL = env_int("CACHE_TTL", 600)
 INSTALLED_APPS = [
     # ASGI / server
     "daphne",
-    # Django admin Theme
-    'simpleui',
 
     # Django core
     "django.contrib.admin",
@@ -461,71 +459,6 @@ ES_REFRESH_INTERVAL = "1s"    # refresh interval (index visibility latency)
 
 # Request defaults
 ES_REQUEST_TIMEOUT = 20  # seconds
-
-# === SimpleUI Settings for Invatex ===
-
-# Theme and branding
-SIMPLEUI_DEFAULT_THEME = 'admin.lte.css'
-SIMPLEUI_HOME_TITLE = 'Invatex AI System'
-SIMPLEUI_LOGO = '/static/img/logo.png'
-SIMPLEUI_FAVICON = '/static/img/favicon.ico'
-SIMPLEUI_HOME_ICON = 'fa fa-home'
-
-# Home page modules
-SIMPLEUI_HOME_INFO = False
-SIMPLEUI_HOME_QUICK = True
-SIMPLEUI_HOME_ACTION = True
-
-# Offline mode & analytics
-SIMPLEUI_STATIC_OFFLINE = True
-SIMPLEUI_ANALYSIS = True
-SIMPLEUI_DEFAULT_ICON = True
-SIMPLEUI_LOADING = True
-
-# Optional: keep Django’s system apps in the menu
-SIMPLEUI_CONFIG = {
-    'system_keep': True,
-
-    # === Custom Menu Layout ===
-    'menus': [
-        {
-            'name': 'API',
-            'icon': 'fas fa-plug',
-            'models': [
-                {
-                    'name': 'Swagger UI',
-                    'icon': 'fa fa-link',
-                    'url': '/api/schema/swagger-ui/',
-                    'newTab': True
-                },
-                {
-                    'name': 'ReDoc',
-                    'icon': 'fa fa-book',
-                    'url': '/api/schema/redoc/',
-                    'newTab': True
-                },
-                {
-                    'name': 'Raw Schema',
-                    'icon': 'fa fa-code',
-                    'url': '/api/schema/',
-                    'newTab': True
-                },
-                {
-                    'name': 'Test Endpoint',
-                    'icon': 'fa fa-vial',
-                    'url': '/api/test/',
-                    'newTab': True
-                },
-                {
-                    "name": "Avatar Builder",
-                    "icon": "fa-solid fa-wand-magic-sparkles",
-                    "url": "/static/js/build.loader.js",
-                    "newTab": True,
-                }
-            ]
-        }
-    ]
-}
 
 # =============================================================================
 # Temp / Logs
