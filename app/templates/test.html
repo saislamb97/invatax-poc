@@ -3,163 +3,203 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>WS Chat — Minimal Tester</title>
+  <title>Invatex — Realtime Chat</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="shortcut icon" type="image/x-icon" href="{% static 'favicon.ico' %}" />
   <style>
     html, body { height: 100%; }
-    .panel { min-height: 180px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
     .pre { white-space: pre-wrap; }
+    .scroll-smooth { scroll-behavior: smooth; }
   </style>
 </head>
 <body class="bg-slate-50 min-h-screen">
-  <div class="mx-auto max-w-6xl p-4 space-y-4">
-    <!-- Header -->
-    <header class="flex items-center justify-between">
-      <div>
-        <h1 class="text-2xl font-semibold text-slate-900">WS Chat — Minimal Tester</h1>
-        <p class="text-slate-500 text-sm">Connect to <span class="mono">/ws/chat/</span>, stream text & audio, test ping / stop / PTT.</p>
-      </div>
-      <div id="wsBadge" class="inline-flex items-center gap-2 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
-        <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> disconnected
-      </div>
-    </header>
+  <div class="mx-auto max-w-7xl p-4">
+    <!-- App shell -->
+    <div class="grid gap-4 lg:grid-cols-[22rem,1fr]">
+      <!-- Sidebar -->
+      <aside class="rounded-2xl bg-white ring-1 ring-black/5 p-4 space-y-4">
+        <header class="flex items-center justify-between">
+          <div class="text-sm">
+            <div class="font-semibold text-slate-900">Invatex Realtime Chat</div>
+            <div class="text-xs text-slate-500">WebSocket tester with voice</div>
+          </div>
+          <span id="wsBadge" class="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 text-[11px] text-slate-700">
+            <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> disconnected
+          </span>
+        </header>
 
-    <!-- Connect -->
-    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4">
-      <div class="grid gap-3 md:grid-cols-12">
-        <div class="md:col-span-5">
-          <label class="text-xs font-medium text-slate-600">Agent bot_id (UUID)</label>
-          <input id="botId" class="w-full rounded border border-slate-300 p-2" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
-        </div>
-        <div class="md:col-span-5">
-          <label class="text-xs font-medium text-slate-600">Session thread_id</label>
-          <input id="threadId" class="w-full rounded border border-slate-300 p-2" placeholder="user_0123456789abcdef">
-        </div>
-        <div class="md:col-span-2">
-          <label class="text-xs font-medium text-slate-600">Language</label>
-          <select id="websiteLanguage" class="w-full rounded border border-slate-300 p-2">
-            <option value="en" selected>en</option>
-            <option value="es">es</option>
-            <option value="fr">fr</option>
-          </select>
-        </div>
-        <div class="md:col-span-12 flex flex-wrap items-end gap-2 pt-1">
-          <button id="connectBtn" class="rounded bg-blue-600 px-3 py-2 text-white hover:bg-blue-700">Connect</button>
-          <button id="disconnectBtn" class="rounded bg-slate-200 px-3 py-2 text-slate-800 hover:bg-slate-300" disabled>Disconnect</button>
-          <button id="btnPing" class="rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900 ml-auto" disabled>Ping</button>
-        </div>
-      </div>
-    </section>
+        <section class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Connect</h3>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Agent bot_id (UUID)</label>
+          <input id="botId" class="w-full rounded-lg border border-slate-300 p-2 text-sm" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
 
-    <!-- Send -->
-    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4 space-y-3">
-      <div class="flex gap-2">
-        <input id="chatInput" class="flex-1 rounded border border-slate-300 p-3 mono text-sm" placeholder='Type and press Enter or click "Send"' />
-        <button id="sendBtn" class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" disabled>Send</button>
-      </div>
+          <label class="block text-xs font-medium text-slate-600 mt-3 mb-1">Session thread_id</label>
+          <input id="threadId" class="w-full rounded-lg border border-slate-300 p-2 text-sm" placeholder="user_0123456789abcdef">
 
-      <div class="grid gap-3 md:grid-cols-12 items-center">
-        <div class="md:col-span-8 flex items-center gap-3">
-          <button id="pttButton"
-                  class="rounded bg-emerald-600 px-4 py-2 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                  title="Hold to record, release to send"
-                  disabled>🎤 Hold to Talk</button>
-          <span id="micStatus" class="text-xs text-slate-600">mic: idle</span>
-        </div>
-        <div class="md:col-span-4 flex items-center gap-3 justify-end">
-          <label class="inline-flex items-center gap-2 text-xs text-slate-700">
-            <input id="muteOnSend" type="checkbox" class="rounded border-slate-300 text-blue-600">
-            <span>Start this run muted</span>
-          </label>
-          <button id="btnToggleMute" class="rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900" disabled>Mute</button>
-          <button id="btnStopAudio" class="rounded bg-rose-600 px-3 py-2 text-white hover:bg-rose-700" disabled>Stop Audio</button>
-        </div>
-      </div>
-    </section>
+          <div class="grid grid-cols-2 gap-2 mt-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Language</label>
+              <select id="websiteLanguage" class="w-full rounded-lg border border-slate-300 p-2 text-sm">
+                <option value="en" selected>en</option>
+                <option value="es">es</option>
+                <option value="fr">fr</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Actions</label>
+              <div class="flex gap-2">
+                <button id="connectBtn" class="flex-1 rounded-lg bg-indigo-600 px-3 py-2 text-white text-sm hover:bg-indigo-700">Connect</button>
+                <button id="disconnectBtn" class="rounded-lg bg-slate-200 px-3 py-2 text-slate-800 text-sm hover:bg-slate-300" disabled>✕</button>
+              </div>
+            </div>
+          </div>
 
-    <!-- Streams -->
-    <section class="grid gap-4 lg:grid-cols-4">
-      <div class="rounded-2xl bg-white ring-1 ring-black/5 p-4 flex flex-col">
-        <div class="flex items-center justify-between mb-2">
-          <h2 class="text-sm font-semibold text-slate-700">Text stream</h2>
-          <div class="flex gap-2">
-            <button id="textCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
-            <button id="textClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+          <div class="flex items-center gap-2">
+            <button id="btnPing" class="rounded-lg bg-slate-800 px-3 py-2 text-white text-sm hover:bg-slate-900" disabled>Ping</button>
+            <a href="/api/test/" class="ml-auto text-xs text-indigo-700 underline">/api/test/</a>
+          </div>
+        </section>
+
+        <section class="space-y-3">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Playback & Run</h3>
+          <div class="flex items-center justify-between">
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+              <input id="muteOnSend" type="checkbox" class="rounded border-slate-300 text-indigo-600">
+              <span>Start this run muted</span>
+            </label>
+            <div class="flex gap-2">
+              <button id="btnToggleMute" class="rounded-lg bg-slate-800 px-3 py-2 text-white text-xs hover:bg-slate-900" disabled>Mute</button>
+              <button id="btnStopAudio" class="rounded-lg bg-rose-600 px-3 py-2 text-white text-xs hover:bg-rose-700" disabled>Stop</button>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 p-2">
+            <div class="text-[11px] text-slate-500 mb-1">Status</div>
+            <div class="flex items-center gap-2">
+              <span id="statsBadge" class="inline-flex items-center gap-2 rounded-full bg-slate-200 px-2 py-1 text-[11px] text-slate-700">
+                <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> waiting…
+              </span>
+              <span id="micStatus" class="text-[11px] text-slate-600 ml-auto">mic: idle</span>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <button id="toggleDebug" class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
+            Show Debug Panel
+          </button>
+        </section>
+      </aside>
+
+      <!-- Chat column -->
+      <section class="rounded-2xl bg-white ring-1 ring-black/5 overflow-hidden flex flex-col">
+        <!-- Chat header -->
+        <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <div class="flex items-center gap-2">
+            <div class="h-8 w-8 rounded-xl bg-indigo-600"></div>
+            <div class="leading-tight">
+              <div class="text-sm font-semibold text-slate-900">Agent Conversation</div>
+              <div class="text-xs text-slate-500">Streaming text & optional TTS</div>
+            </div>
+          </div>
+          <div class="text-xs text-slate-500">
+            <span class="hidden sm:inline">Connected to</span> <span class="mono" id="hdrThread">—</span>
           </div>
         </div>
-        <pre id="textLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
-      </div>
 
-      <div class="rounded-2xl bg-white ring-1 ring-black/5 p-4 flex flex-col">
-        <div class="flex items-center justify-between mb-2">
-          <h2 class="text-sm font-semibold text-slate-700">Audio</h2>
-          <div class="flex gap-2">
-            <button id="audioClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+        <!-- Messages -->
+        <div id="chatScroll" class="flex-1 overflow-y-auto scroll-smooth bg-slate-50">
+          <ul id="chatList" class="max-w-3xl mx-auto px-3 py-4 space-y-3">
+            <!-- bubbles go here -->
+          </ul>
+        </div>
+
+        <!-- Composer -->
+        <div class="border-t border-slate-200 p-3">
+          <div class="max-w-3xl mx-auto">
+            <div class="flex gap-2">
+              <textarea id="chatInput" rows="1" placeholder="Type a message…"
+                class="flex-1 resize-none rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+              <button id="sendBtn" class="rounded-xl bg-indigo-600 px-4 py-2 text-white text-sm hover:bg-indigo-700 disabled:opacity-50" disabled>Send</button>
+              <button id="pttButton" title="Hold to record, release to send"
+                class="rounded-xl bg-emerald-600 px-4 py-2 text-white text-sm hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed" disabled>🎤 Hold</button>
+            </div>
+            <div class="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+              <div>↵ Enter to send • ⇧ Enter for newline</div>
+              <audio id="audioPlayer" class="hidden" controls></audio>
+            </div>
           </div>
         </div>
-        <pre id="audioLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
-        <audio id="audioPlayer" class="mt-2 w-full" controls></audio>
-      </div>
 
-      <div class="rounded-2xl bg-white ring-1 ring-black/5 p-4 flex flex-col lg:col-span-2">
-        <div class="flex items-center justify-between mb-2">
-          <h2 class="text-sm font-semibold text-slate-700">Events</h2>
-          <div class="flex gap-2">
-            <button id="evtCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
-            <button id="evtClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+        <!-- Debug drawer -->
+        <div id="debugPanel" class="hidden border-t border-slate-200">
+          <div class="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Debug</div>
+          <div class="grid gap-4 p-4 md:grid-cols-3">
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <h3 class="text-sm font-semibold text-slate-700">Events</h3>
+                <div class="flex gap-2">
+                  <button id="evtCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+                  <button id="evtClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+                </div>
+              </div>
+              <pre id="evtLog" class="h-40 pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs overflow-y-auto"></pre>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <h3 class="text-sm font-semibold text-slate-700">Audio</h3>
+                <div class="flex gap-2">
+                  <button id="audioClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+                </div>
+              </div>
+              <pre id="audioLog" class="h-40 pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs overflow-y-auto"></pre>
+              <div class="mt-2 flex gap-2">
+                <button id="btnToggleMute2" class="rounded bg-slate-800 px-2 py-1 text-white text-xs">Mute</button>
+                <button id="btnStopAudio2" class="rounded bg-rose-600 px-2 py-1 text-white text-xs">Stop</button>
+              </div>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <h3 class="text-sm font-semibold text-slate-700">YourTax Stats</h3>
+                <div class="flex gap-2">
+                  <button id="statsCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+                  <button id="statsClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+                </div>
+              </div>
+              <pre id="statsLog" class="h-40 pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs overflow-y-auto"></pre>
+            </div>
+          </div>
+
+          <div class="px-4 pb-4">
+            <div class="flex items-center justify-between mb-1">
+              <h3 class="text-sm font-semibold text-slate-700">Console</h3>
+              <div class="flex gap-2">
+                <button id="conCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+                <button id="conClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+              </div>
+            </div>
+            <pre id="conLog" class="h-40 pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs overflow-y-auto"></pre>
           </div>
         </div>
-        <pre id="evtLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
-      </div>
-    </section>
-
-    <!-- YourTax Stats -->
-    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h2 class="text-sm font-semibold text-slate-700">YourTax Stats (stats_report)</h2>
-        <div class="flex gap-2">
-          <button id="statsCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
-          <button id="statsClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
-        </div>
-      </div>
-      <div class="flex items-center gap-2 mb-2">
-        <span id="statsBadge" class="inline-flex items-center gap-2 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
-          <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> waiting…
-        </span>
-      </div>
-      <pre id="statsLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
-    </section>
-
-    <!-- JS Console -->
-    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h2 class="text-sm font-semibold text-slate-700">Console</h2>
-        <div class="flex gap-2">
-          <button id="conCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
-          <button id="conClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
-        </div>
-      </div>
-      <pre id="conLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
-    </section>
+      </section>
+    </div>
   </div>
 
 <script>
   // ---------- tiny helpers ----------
   const $ = (s) => document.querySelector(s);
   const now = () => new Date().toLocaleTimeString();
-  const appendLine = (el, s) => { el.textContent += (el.textContent ? "\n" : "") + s; el.scrollTop = el.scrollHeight; };
-  const clearEl = (el) => el.textContent = "";
   const copyEl = (el) => navigator.clipboard.writeText(el.textContent || "");
-  function normalizeThreadId(raw) {
+  const clearEl = (el) => el.textContent = "";
+  const normalizeThreadId = (raw) => {
     const x = (raw || '').trim();
     const m = x.match(/([0-9a-f]{16})$/i);
     if (x.startsWith('user_') && m) return `user_${m[1].toLowerCase()}`;
     if (m) return `user_${m[1].toLowerCase()}`;
     return x;
-  }
+  };
   function setBadge(connected){
     const el = $('#wsBadge');
     el.innerHTML = `<span class="h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-500'} inline-block"></span> ${connected ? 'connected' : 'disconnected'}`;
@@ -172,8 +212,7 @@
     el.classList.toggle('bg-emerald-100', ok===true);
     el.classList.toggle('bg-rose-100', ok===false);
     el.classList.toggle('bg-slate-200', ok==null);
-    el.classList.remove('bg-slate-200');
-    if (ok==null) el.classList.add('bg-slate-200');
+    if (ok==null) { el.classList.add('bg-slate-200'); }
   }
   function b64ToBlob(b64, mime='audio/mpeg') {
     const bin = atob(b64);
@@ -182,13 +221,65 @@
     return new Blob([buf], { type: mime });
   }
 
+  // ---------- chat rendering ----------
+  const chatList = $('#chatList');
+  const chatScroll = $('#chatScroll');
+  const hdrThread = $('#hdrThread');
+
+  let currentAiMsg = null;
+
+  function bubble(role='ai', html='', opts={}){
+    const wrap = document.createElement('li');
+    wrap.className = `flex ${role==='user' ? 'justify-end' : 'justify-start'}`;
+
+    const bubble = document.createElement('div');
+    bubble.className = [
+      'max-w-[85%] rounded-2xl px-3 py-2 text-sm shadow-sm',
+      role==='user' ? 'bg-indigo-600 text-white rounded-tr-sm' :
+      role==='system' ? 'bg-slate-200 text-slate-800' :
+      'bg-white text-slate-800 border border-slate-200 rounded-tl-sm'
+    ].join(' ');
+    bubble.innerHTML = html;
+
+    const meta = document.createElement('div');
+    meta.className = 'mt-1 text-[11px] text-slate-500';
+    meta.textContent = opts.meta || '';
+
+    const inner = document.createElement('div');
+    inner.appendChild(bubble);
+    if (opts.meta) inner.appendChild(meta);
+
+    wrap.appendChild(inner);
+    chatList.appendChild(wrap);
+    // auto-scroll
+    requestAnimationFrame(()=> chatScroll.scrollTop = chatScroll.scrollHeight);
+    return bubble;
+  }
+
+  function addSystem(text){ bubble('system', escapeHtml(text)); }
+  function addUser(text){ bubble('user', escapeHtml(text), { meta: now() }); }
+  function ensureAiBubble(){
+    if (!currentAiMsg) {
+      currentAiMsg = bubble('ai', '<span class="opacity-60">…</span>', { meta: now() });
+    }
+    return currentAiMsg;
+  }
+  function finalizeAiBubble(){
+    currentAiMsg = null;
+  }
+  function appendAiText(s){
+    const el = ensureAiBubble();
+    el.innerHTML = escapeHtml((el.textContent || '') + (el.textContent ? ' ' : '') + s);
+  }
+  function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
   // ---------- console capture ----------
   (function(){
     const con = $('#conLog');
     const orig = { log: console.log, warn: console.warn, error: console.error };
-    console.log = (...args)=>{ orig.log(...args); try { appendLine(con, `[${now()}] LOG ${args.map(String).join(' ')}`);}catch{} };
-    console.warn = (...args)=>{ orig.warn(...args); try { appendLine(con, `[${now()}] WARN ${args.map(String).join(' ')}`);}catch{} };
-    console.error = (...args)=>{ orig.error(...args); try { appendLine(con, `[${now()}] ERROR ${args.map(String).join(' ')}`);}catch{} };
+    console.log = (...args)=>{ orig.log(...args); try { con.textContent += (con.textContent ? "\n" : "") + `[${now()}] LOG ${args.map(String).join(' ')}`; con.scrollTop = con.scrollHeight; }catch{} };
+    console.warn = (...args)=>{ orig.warn(...args); try { con.textContent += (con.textContent ? "\n" : "") + `[${now()}] WARN ${args.map(String).join(' ')}`; con.scrollTop = con.scrollHeight; }catch{} };
+    console.error = (...args)=>{ orig.error(...args); try { con.textContent += (con.textContent ? "\n" : "") + `[${now()}] ERROR ${args.map(String).join(' ')}`; con.scrollTop = con.scrollHeight; }catch{} };
     $('#conCopy').onclick = ()=>copyEl(con);
     $('#conClear').onclick = ()=>clearEl(con);
   })();
@@ -224,10 +315,10 @@
       const blob = b64ToBlob(b64, 'audio/mpeg');
       const url = URL.createObjectURL(blob);
       audioQueue.push({ url });
-      appendLine($('#audioLog'), `[${now()}] queued audio (${(blob.size/1024).toFixed(1)} KB)`);
+      logAudio(`[${now()}] queued audio (${(blob.size/1024).toFixed(1)} KB)`);
       playNext();
     } catch (e) {
-      appendLine($('#audioLog'), `[${now()}] ! queue error: ${e}`);
+      logAudio(`[${now()}] ! queue error: ${e}`);
     }
   }
 
@@ -238,13 +329,16 @@
     const item = audioQueue.shift();
     activeUrl = item.url;
     audioEl.src = activeUrl;
+    audioEl.classList.remove('hidden');
     audioEl.muted = audioMuted;
     audioEl.onended = () => { playing = false; playNext(); };
-    audioEl.onerror = () => { playing = false; appendLine($('#audioLog'), `[${now()}] ! playback error`); playNext(); };
-    audioEl.play().catch(err => { appendLine($('#audioLog'), `[${now()}] ! play error: ${err}`); playing = false; });
+    audioEl.onerror = () => { playing = false; logAudio(`[${now()}] ! playback error`); playNext(); };
+    audioEl.play().catch(err => { logAudio(`[${now()}] ! play error: ${err}`); playing = false; });
   }
 
-  // ---------- UI wiring ----------
+  function logEvt(s){ const el=$('#evtLog'); el.textContent += (el.textContent ? "\n" : "") + s; el.scrollTop = el.scrollHeight; }
+  function logAudio(s){ const el=$('#audioLog'); el.textContent += (el.textContent ? "\n" : "") + s; el.scrollTop = el.scrollHeight; }
+
   function setControlsEnabled(en){
     $('#sendBtn').disabled = !en;
     $('#disconnectBtn').disabled = !en;
@@ -252,32 +346,35 @@
     $('#btnToggleMute').disabled = !en;
     $('#btnStopAudio').disabled = !en;
     $('#pttButton').disabled = !en;
+    // mirror in debug panel buttons
+    $('#btnToggleMute2').disabled = !en;
+    $('#btnStopAudio2').disabled = !en;
   }
 
+  // ---------- UI handlers ----------
   $('#connectBtn').onclick = (e)=>{
     e.preventDefault();
     const bot=$('#botId').value.trim(), thr=$('#threadId').value.trim();
-    if (!bot || !thr) { alert('bot_id and thread_id required'); return; }
-    $('#threadId').value = normalizeThreadId(thr);
+    if (!bot || !thr) { addSystem('bot_id and thread_id are required'); return; }
+    const norm = normalizeThreadId(thr);
+    $('#threadId').value = norm;
+    hdrThread.textContent = norm;
 
     const url = buildWsUrl();
     ws = new WebSocket(url);
 
     ws.onopen = () => {
-      setBadge(true);
-      setControlsEnabled(true);
-      setStats(null, 'waiting…');
-      appendLine($('#evtLog'), `[${now()}] open ${url}`);
-      // trigger optional welcome
+      setBadge(true); setControlsEnabled(true); setStats(null, 'waiting…');
+      logEvt(`[${now()}] open ${url}`);
       try { ws.send(JSON.stringify({type: 'user_interacted'})); } catch {}
     };
     ws.onclose = (ev) => {
-      setBadge(false);
-      setControlsEnabled(false);
-      appendLine($('#evtLog'), `[${now()}] close code=${ev.code}`);
+      setBadge(false); setControlsEnabled(false);
+      logEvt(`[${now()}] close code=${ev.code}`);
+      addSystem('Disconnected');
       clearAudioQueue();
     };
-    ws.onerror = (ev) => appendLine($('#evtLog'), `[${now()}] error`);
+    ws.onerror = () => logEvt(`[${now()}] error`);
 
     ws.onmessage = (evt) => {
       let msg = {};
@@ -285,19 +382,21 @@
       const t = msg.type || '';
       switch (t) {
         case 'connected':
-          appendLine($('#evtLog'), `[${now()}] connected bot=${msg.bot_id} thread=${msg.thread_id}`);
+          logEvt(`[${now()}] connected bot=${msg.bot_id} thread=${msg.thread_id}`);
+          addSystem('Connected. Say hello!');
           break;
         case 'response_start':
-          appendLine($('#evtLog'), `[${now()}] response_start`);
+          logEvt(`[${now()}] response_start`);
+          ensureAiBubble();
           break;
         case 'text_response': {
           const s = (msg.text || '').toString();
-          appendLine($('#textLog'), s);
+          if (s) appendAiText(s);
           break;
         }
         case 'audio_response': {
           const b64 = (msg.audio || '').toString();
-          if (!b64) { appendLine($('#audioLog'), `[${now()}] ! empty audio payload`); break; }
+          if (!b64) { logAudio(`[${now()}] ! empty audio payload`); break; }
           queueAudio(b64);
           break;
         }
@@ -311,37 +410,43 @@
             sent: msg.sent,
             service: msg.service || 'YourTax'
           };
-          appendLine($('#statsLog'), JSON.stringify(summary, null, 2));
-          appendLine($('#evtLog'), `[${now()}] stats_report ok=${ok} status=${msg.status_code}`);
+          $('#statsLog').textContent += ( $('#statsLog').textContent ? "\n" : "" ) + JSON.stringify(summary, null, 2);
+          logEvt(`[${now()}] stats_report ok=${ok} status=${msg.status_code}`);
+          // also show a subtle system line in the chat
+          addSystem(`Stats: ${ok ? 'OK' : 'FAILED'}${summary.status_code ? ' ('+summary.status_code+')' : ''}${summary.message ? ' — '+summary.message : ''}`);
           break;
         }
         case 'response_done':
-          appendLine($('#evtLog'), `[${now()}] response_done timings=${JSON.stringify(msg.timings||{})}`);
+          logEvt(`[${now()}] response_done timings=${JSON.stringify(msg.timings||{})}`);
+          finalizeAiBubble();
           break;
         case 'response_ended':
-          appendLine($('#evtLog'), `[${now()}] response_ended`);
+          logEvt(`[${now()}] response_ended`);
           break;
         case 'response_stop':
-          appendLine($('#evtLog'), `[${now()}] response_stop`);
+          logEvt(`[${now()}] response_stop`);
           break;
         case 'text_query':
-          appendLine($('#evtLog'), `[${now()}] echo text_query "${(msg.text||'').slice(0,200)}"`);
+          // echo from server; chat already shows the user message on send
+          logEvt(`[${now()}] echo text_query "${(msg.text||'').slice(0,200)}"`);
           break;
         case 'pong':
-          appendLine($('#evtLog'), `[${now()}] pong`);
+          logEvt(`[${now()}] pong`);
           break;
         case 'stop_audio':
           clearAudioQueue();
-          appendLine($('#evtLog'), `[${now()}] stop_audio`);
+          logEvt(`[${now()}] stop_audio`);
           break;
         case 'cancelled':
-          appendLine($('#evtLog'), `[${now()}] cancelled`);
+          logEvt(`[${now()}] cancelled`);
+          addSystem('Previous response cancelled.');
           break;
         case 'error':
-          appendLine($('#evtLog'), `[${now()}] ERROR ${msg.message || 'unknown'}`);
+          logEvt(`[${now()}] ERROR ${msg.message || 'unknown'}`);
+          addSystem(`Error: ${msg.message || 'unknown'}`);
           break;
         default:
-          appendLine($('#evtLog'), `[${now()}] ${t || 'unknown'} ${JSON.stringify(msg)}`);
+          logEvt(`[${now()}] ${t || 'unknown'} ${JSON.stringify(msg)}`);
       }
     };
   };
@@ -350,28 +455,38 @@
 
   $('#btnPing').onclick = (e)=>{ e.preventDefault(); if (ws && ws.readyState===1) ws.send(JSON.stringify({type:'ping'})); };
 
-  $('#btnToggleMute').onclick = (e)=>{
-    e.preventDefault();
+  // mute toggle (header + debug mirror)
+  function toggleMute(){
     audioMuted = !audioMuted;
     audioEl.muted = audioMuted;
     $('#btnToggleMute').textContent = audioMuted ? 'Unmute' : 'Mute';
-  };
+    $('#btnToggleMute2').textContent = audioMuted ? 'Unmute' : 'Mute';
+  }
+  $('#btnToggleMute').onclick = (e)=>{ e.preventDefault(); toggleMute(); };
+  $('#btnToggleMute2').onclick = (e)=>{ e.preventDefault(); toggleMute(); };
 
-  $('#btnStopAudio').onclick = (e)=>{
-    e.preventDefault();
+  function stopAudioAll(){
     if (ws && ws.readyState===1) ws.send(JSON.stringify({type:'stop_audio'}));
     clearAudioQueue();
-  };
+  }
+  $('#btnStopAudio').onclick = (e)=>{ e.preventDefault(); stopAudioAll(); };
+  $('#btnStopAudio2').onclick = (e)=>{ e.preventDefault(); stopAudioAll(); };
 
+  // send text
+  const inputEl = $('#chatInput');
   $('#sendBtn').onclick = sendText;
-  $('#chatInput').addEventListener('keydown', (e)=>{ if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }});
+  inputEl.addEventListener('keydown', (e)=>{
+    if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
+  });
   function sendText(){
     if (!ws || ws.readyState!==1) return;
-    const text = $('#chatInput').value.trim();
+    const text = inputEl.value.trim();
     if (!text) return;
     const muted = !!$('#muteOnSend').checked;
+    addUser(text);
     ws.send(JSON.stringify({ type:'text_query', text, local_time: new Date().toLocaleString(), muteAudio: muted }));
-    $('#chatInput').value = '';
+    inputEl.value = '';
+    ensureAiBubble(); // create slot for streaming response
   }
 
   // ---------- Push-to-Talk ----------
@@ -415,17 +530,16 @@
       const blob = new Blob(chunks, { type: recMime });
       if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
       recorder = null; mediaStream = null;
-      // convert to base64 (without data URL header)
-      const dataUrl = await (new Promise((resolve,reject)=>{
-        const r = new FileReader();
-        r.onloadend = ()=>resolve(r.result); r.onerror = reject; r.readAsDataURL(blob);
-      }));
+      const dataUrl = await new Promise((resolve,reject)=>{
+        const r = new FileReader(); r.onloadend = ()=>resolve(r.result); r.onerror = reject; r.readAsDataURL(blob);
+      });
       const b64 = (String(dataUrl).split(',')[1] || '');
       if (send && ws && ws.readyState===1) {
         const fmt = recMime.includes('mp4') ? 'm4a' : recMime.includes('ogg') ? 'ogg' : 'webm';
         ws.send(JSON.stringify({ type: 'audio_query', audio: b64, format: fmt, muteAudio: $('#muteOnSend').checked }));
-        appendLine($('#evtLog'), `[${now()}] sent audio_query size=${b64.length} fmt=${fmt}`);
+        logEvt(`[${now()}] sent audio_query size=${b64.length} fmt=${fmt}`);
         $('#micStatus').textContent = `sent ${(blob.size/1024).toFixed(1)} KB`;
+        ensureAiBubble();
       } else {
         $('#micStatus').textContent = 'not connected';
       }
@@ -445,14 +559,21 @@
   ptt.addEventListener('touchend', finish, {passive:false});
   ptt.addEventListener('touchcancel', (e)=>{ e.preventDefault(); stopPTT(false); }, {passive:false});
 
-  // panel copy/clear
-  $('#textCopy').onclick = ()=>copyEl($('#textLog'));
-  $('#textClear').onclick = ()=>clearEl($('#textLog'));
+  // Debug buttons
   $('#audioClear').onclick = ()=>{ clearEl($('#audioLog')); clearAudioQueue(); };
   $('#evtCopy').onclick = ()=>copyEl($('#evtLog'));
   $('#evtClear').onclick = ()=>clearEl($('#evtLog'));
   $('#statsCopy').onclick = ()=>copyEl($('#statsLog'));
   $('#statsClear').onclick = ()=>{ clearEl($('#statsLog')); setStats(null, 'waiting…'); };
+
+  // Drawer toggle
+  const debugPanel = $('#debugPanel');
+  const toggleBtn = $('#toggleDebug');
+  toggleBtn.onclick = ()=>{
+    const open = debugPanel.classList.contains('hidden');
+    debugPanel.classList.toggle('hidden', !open);
+    toggleBtn.textContent = open ? 'Hide Debug Panel' : 'Show Debug Panel';
+  };
 </script>
 </body>
 </html>
