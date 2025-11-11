@@ -35,12 +35,7 @@ def build_history_from_chats(chat_hits, truncate_fn) -> List[Any]:
     return msgs
 
 # ---------- agent preamble ----------
-def make_agent_preamble(
-    a: Agent,
-    tool_keys: List[str],
-    tool_desc: Dict[str, str],
-    max_tools: int,
-) -> str:
+def make_agent_preamble(a: Agent) -> str:
     """
     Build a well-structured contextual preamble for an Agent session.
 
@@ -69,20 +64,6 @@ def make_agent_preamble(
     # === Custom Instructions ===
     if a.prompt:
         lines.append("### Custom Instructions\n" + strip_tags(a.prompt).strip())
-
-    # === Available Tools ===
-    if tool_keys:
-        tools_list = "\n".join(
-            f"- `{k}` — {tool_desc.get(k, 'Tool available.')}"
-            for k in tool_keys
-        )
-        lines.append(
-            textwrap.dedent(f"""
-            ### Available Tools
-            The model may call these tools automatically (up to **{max_tools}** calls):
-            {tools_list}
-            """).strip()
-        )
 
     # === Tool Usage Reminder ===
     lines.append(

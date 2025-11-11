@@ -1,4 +1,4 @@
-# api/consumers/chat.py
+# stream/consumers/chat.py
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +18,7 @@ from memory.models import Visitor
 from agent.selectors import get_agent
 from engine.rag import Rag
 from engine.tts_stt import stt_transcribe, tts_synthesize
-from api.utils import SanitizeOptions, sanitize_and_verbalize_text
+from stream.sanitize import SanitizeOptions, sanitize_and_verbalize_text
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         self.stop_audio_flag: bool = False
         self.tts_tasks: set[asyncio.Task] = set()
         self.tts_sem = asyncio.Semaphore(MAX_CONCURRENT_TTS)
+
+        # NEW: whether we've forwarded a stats_report already (for fallback after run)
+        self._stats_sent: bool = False
 
         qs = parse_qs((self.scope.get("query_string") or b"").decode("utf-8"))
         self.thread_id = (qs.get("thread_id") or [None])[0]
@@ -118,25 +121,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         )
 
     async def disconnect(self, close_code):
-        # await self._cancel_running("disconnect")
-
-        # # Stop all TTS tasks
-        # for t in list(self.tts_tasks):
-        #     t.cancel()
-        # self.tts_tasks.clear()
-
-        # # Remove from group if set
-        # if getattr(self, "group_name", None):
-        #     await self.channel_layer.group_discard(self.group_name, self.channel_name)
-
-        # logger.info(
-        #     "[chat/ws] Disconnected bot_id=%s visitor_id=%s (code=%s). "
-        #     "Any running generation was cancelled and TTS tasks were cleaned up.",
-        #     self.bot_id,
-        #     self.visitor_id,
-        #     close_code,
-        # )
-
+        # Retain your current behavior (generation can continue in background)
         logger.info(
             "[chat/ws] bot_id=%s visitor_id=%s disconnected (code=%s). "
             "Any ongoing chat generation continues in the background.",
@@ -196,6 +181,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
         self.tts_enabled = not mute_audio
         self.stop_audio_flag = False
+        self._stats_sent = False  # reset per request
 
         if not text:
             return
@@ -212,7 +198,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                 q: asyncio.Queue = asyncio.Queue()
                 rag = Rag(queue=q, do_retrieval=True, persist=True)
 
-                # Pump streaming chunks in parallel
+                # Pump streaming chunks in parallel (now forwards stats_report too)
                 pump_task = asyncio.create_task(self._pump_queue(q, browser_time, req_id))
 
                 payload = await rag.run(
@@ -226,6 +212,25 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                     await pump_task
                 except asyncio.CancelledError:
                     pass
+
+                # Fallback: if for any reason we didn't forward stats_report via stream, send it now.
+                if not self._stats_sent:
+                    sr = payload.get("stats_report")
+                    if isinstance(sr, dict) and sr:
+                        try:
+                            await self.send_json({
+                                "type": "stats_report",
+                                "ok": bool(sr.get("ok")),
+                                "status_code": sr.get("status_code"),
+                                "message": (sr.get("response_json") or {}).get("message")
+                                           or sr.get("error")
+                                           or (sr.get("response_text") or "")[:240],
+                                "sent": sr.get("sent") or {},
+                                "service": "YourTax",
+                            })
+                            self._stats_sent = True
+                        except Exception:
+                            logger.exception("[ws][%s] failed to send fallback stats_report", req_id)
 
                 answer = payload.get("answer", "") or ""
                 logger.info("[ws][%s] final answer len=%d preview=%r", req_id, len(answer), answer)
@@ -256,7 +261,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
     async def _pump_queue(self, q: asyncio.Queue, browser_time: str, req_id: str):
         """
         Forward sentences from Rag to the client + (optionally) TTS.
-        Detailed logs before sending to client and before TTS enqueue.
+        Also forwards 'stats_report' (YourTax result), errors, and stop signal.
         """
         try:
             chunk_idx = 0
@@ -267,7 +272,13 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                     logger.debug("[ws][%s] stream closed by producer", req_id)
                     break
 
-                if isinstance(item, dict) and item.get("type") == "text_response":
+                if not isinstance(item, dict):
+                    logger.debug("[ws][%s] non-dict stream item ignored: %r", req_id, item)
+                    continue
+
+                itype = item.get("type")
+
+                if itype == "text_response":
                     s = (item.get("text") or "").strip()
                     if not s:
                         logger.debug("[ws][%s] empty text_response chunk skipped", req_id)
@@ -298,10 +309,29 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
                         logger.debug("[ws][%s] TTS skipped (enabled=%s stop_flag=%s)",
                                      req_id, self.tts_enabled, self.stop_audio_flag)
 
-                elif isinstance(item, dict) and item.get("type") == "error":
+                elif itype == "stats_report":
+                    # passthrough the YourTax stats result
+                    try:
+                        await sj(item)
+                        self._stats_sent = True
+                        logger.info("[ws][%s] forwarded stats_report: ok=%s status=%s",
+                                    req_id, item.get("ok"), item.get("status_code"))
+                    except Exception:
+                        logger.exception("[ws][%s] failed to send stats_report", req_id)
+
+                elif itype == "error":
                     err = item.get("message", "unknown")
                     logger.error("[ws][%s] generator error: %s", req_id, err)
                     await sj({"type": "error", "message": err})
+
+                elif itype == "response_stop":
+                    # Optional: surface to the client/UI
+                    await sj({"type": "response_stop"})
+
+                else:
+                    # Unknown stream item types are logged but not fatal
+                    logger.debug("[ws][%s] unhandled stream item type=%r payload=%r", req_id, itype, item)
+
         except asyncio.CancelledError:
             logger.info("[ws][%s] pump_queue cancelled", req_id)
             raise
@@ -376,7 +406,6 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         for t in list(self.tts_tasks):
             t.cancel()
         self.tts_tasks.clear()
-        # await self._cancel_running("stop_audio")
         await self.send_json({"type": "stop_audio", "stop_audio": True})
         logger.info("[ws] stop_audio processed")
 
@@ -405,7 +434,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
             lang = self.website_language or "en"
 
-            # Sanitize with new improved options
+            # Sanitize with improved options
             options = SanitizeOptions(
                 remove_markdown=True,
                 remove_emojis=True,

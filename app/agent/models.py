@@ -22,7 +22,6 @@ from core.constants import (
     ALL_VOICE_CHOICES,
     default_agent_websites,
 )
-from engine.choices import AGENT_TOOL_CHOICES, default_agent_tools
 from user.models import User
 
 logger = logging.getLogger(__name__)
@@ -142,15 +141,7 @@ class Agent(CacheMixin, models.Model):
     prompt = models.TextField(max_length=1000, blank=True)
     max_tokens = models.IntegerField(default=300)
     thumbnail = models.ImageField(upload_to=agent_upload_path, max_length=250, blank=True, null=True)
-
-    # tools & websites (MySQL-friendly)
-    tools = models.JSONField(
-        default=default_agent_tools,
-        blank=True,
-        help_text="List of enabled tools for the agent (JSON array).",
-    )
     websites = models.JSONField(default=default_agent_websites, blank=True)
-
     # lifecycle
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)

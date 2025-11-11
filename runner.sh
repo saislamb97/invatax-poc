@@ -56,7 +56,7 @@ echo "📦 Running Django setup..."
 cd app
 python3.12 manage.py makemigrations --noinput
 python3.12 manage.py migrate --noinput || { echo "❌ Migration failed"; exit 1; }
-python3.12 manage.py collectstatic --noinput
+python3.12 manage.py collectstatic --noinput --clear
 
 # --- Bootstrap defaults ---
 echo "🗝️ Seeding defaults..."

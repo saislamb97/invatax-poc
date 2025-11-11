@@ -102,6 +102,7 @@ INSTALLED_APPS = [
     "agent",
     "memory",
     "api",
+    "stream",
     "security",
 ]
 
@@ -158,7 +159,10 @@ TEMPLATES = [
 # =============================================================================
 CORS_ALLOW_ALL_ORIGINS = env_bool("CORS_ALLOW_ALL_ORIGINS", True)
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = list(default_headers)
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "api-key",                      # <-- add your custom header (lowercase)
+    # "authorization",              # already allowed by default_headers, but you can include if you like
+]
 
 CSRF_TRUSTED_ORIGINS: List[str] = [
     "https://*.tm8.ai",
@@ -197,7 +201,7 @@ DATABASES = {
 # =============================================================================
 REDIS_URL_CACHE    = os.getenv("REDIS_URL_CACHE",    "redis://localhost:6379/1")
 REDIS_URL_CHANNELS = os.getenv("REDIS_URL_CHANNELS", "redis://localhost:6379/2")
-REDIS_URL_CELERY   = os.getenv("CELERY_BROKER_URL",  "redis://localhost:6379/3")  # broker
+REDIS_URL_CELERY   = os.getenv("CELERY_BROKER_URL",  "redis://localhost:6379/3")
 REDIS_URL_RESULTS  = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/4")
 
 # =============================================================================
@@ -229,46 +233,17 @@ CHANNEL_LAYERS = {
 CELERY_BROKER_URL = REDIS_URL_CELERY
 CELERY_RESULT_BACKEND = REDIS_URL_RESULTS
 
-# Robust startup & connections
-CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
-CELERY_BROKER_HEARTBEAT = int(os.getenv("CELERY_BROKER_HEARTBEAT", "30"))
-CELERY_BROKER_POOL_LIMIT = int(os.getenv("CELERY_BROKER_POOL_LIMIT", "10"))
-
-# Redis transport options
-CELERY_BROKER_TRANSPORT_OPTIONS = {
-    # If a worker dies mid-task, message becomes visible again after this many seconds
-    "visibility_timeout": int(os.getenv("CELERY_REDIS_VISIBILITY_TIMEOUT", "3600")),
-    "fanout_prefix": True,
-    "fanout_patterns": True,
-}
-
-# Serialization & content
+# ---------------------------------------------------------------------
+# Celery basic config
+# ---------------------------------------------------------------------
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 
-CELERY_TASK_DEFAULT_QUEUE = "default"
-CELERY_TASK_QUEUES = (
-    Queue("default"),
-    Queue("memory"),
-)
-
-# Timezone / tracking
-CELERY_TIMEZONE = os.getenv("CELERY_TIMEZONE", os.getenv("TIME_ZONE", "Asia/Kuala_Lumpur"))
+CELERY_TIMEZONE = "Asia/Kuala_Lumpur"
 CELERY_TASK_TRACK_STARTED = True
-
-# Delivery semantics / flow control
-CELERY_TASK_ACKS_LATE = os.getenv("CELERY_TASK_ACKS_LATE", "true").lower() in {"1","true","yes","on"}
-CELERY_WORKER_PREFETCH_MULTIPLIER = int(os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
-
-# Results hygiene (disable if you don't need results)
-CELERY_TASK_IGNORE_RESULT = os.getenv("CELERY_TASK_IGNORE_RESULT", "false").lower() in {"1","true","yes","on"}
-CELERY_RESULT_EXPIRES = int(os.getenv("CELERY_RESULT_EXPIRES", "3600"))
-
-# Optional hard limits (keep modest defaults; tune per workload)
-CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "900"))       # hard limit (s)
-CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("CELERY_TASK_SOFT_TIME_LIMIT", "840"))  # soft limit (s)
-
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # =============================================================================
 # Celery Beat schedule
 # =============================================================================
@@ -277,26 +252,32 @@ CELERY_BEAT_SCHEDULE = {
     "memory.prune_idle_visitors.every_30_min": {
         "task": "memory.tasks.prune_idle_visitors",
         "schedule": crontab(minute="*/30"),
-        "options": {"queue": "memory"},
         "kwargs": {"minutes": 30},
     },
 }
 
+
 # =============================================================================
 # DRF / Swagger
 # =============================================================================
+# settings.py
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    # "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_AUTHENTICATION_CLASSES": ["api.auth.ApiKeyAuthentication"],
-    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
-    "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
-
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+        "api.permissions.HasValidAPIKeyAndAllowedOrigin",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "api.pagination.DefaultPageNumberPagination",
     "PAGE_SIZE": 10,
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+    "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
 }
 
-# settings.py
 SPECTACULAR_SETTINGS = {
     "TITLE": "invatex API",
     "DESCRIPTION": "Welcome to invatex Agent Portal.",
@@ -307,6 +288,15 @@ SPECTACULAR_SETTINGS = {
         "email": "support@invatex.tm8.ai",
         "url": "https://invatex.tm8.ai",
     },
+    "SECURITY_SCHEMES": {
+        "ApiKeyAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Format: `Api-Key <key>`",
+        }
+    },
+    "SECURITY": [{"ApiKeyAuth": []}],
 }
 
 # =============================================================================

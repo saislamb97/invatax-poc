@@ -107,30 +107,36 @@ class User(AbstractUser):
             self.username = create_unique_username(self.email)
         super().save(*args, **kwargs)
 
-# =======================================
-# API Client Model
-# =======================================
 
-class ApiClient(models.Model):
+# -----------------------------
+# ApiAuth model
+# -----------------------------
+class ApiAuth(models.Model):
     """
-    Represents an API client associated with a user.
-    Each client has an API key and allowed origins for domain-based access control.
+    API key auth / allowlist for frontend and WS access.
+
+    NOTE: For production hardening you almost certainly want to store a hash
+    instead of the raw api_key. In that model you'd keep api_key_hash here,
+    and only show the plaintext key once on creation.
     """
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name="api_clients",
+        related_name="api_auths",
         db_index=True,
     )
-    name = models.CharField(max_length=150)
+
+    name = models.CharField(max_length=150, help_text="Human label for this key (per client/app).")
     description = models.TextField(blank=True, default="")
     api_key = models.CharField(max_length=100, unique=True, editable=False, db_index=True)
-    allowed_origins = models.JSONField(default=default_allowed_origins, blank=True)
+
+    allowed_origins = models.JSONField(default=default_allowed_origins, blank=True, help_text="Allowed Origin/Host/IP patterns for this key.")
     public_id = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+
     is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
 
     class Meta:
         indexes = [
@@ -138,14 +144,21 @@ class ApiClient(models.Model):
             models.Index(fields=["api_key"]),
         ]
         ordering = ["-created_at"]
-        verbose_name = "API Client"
-        verbose_name_plural = "API Clients"
+        verbose_name = "API Auth"
+        verbose_name_plural = "API Auths"
         unique_together = ("user", "name")
 
-    def __str__(self):
-        return f"ApiClient<{self.name}>"
+    def __str__(self) -> str:
+        return f"ApiAuth<{self.name}>"
 
     def save(self, *args, **kwargs):
+        """
+        Auto-generate api_key if missing.
+        Currently this stores plaintext. To upgrade later:
+        - generate plaintext_key = secrets.token_urlsafe(32)
+        - hash it before save (e.g. sha256) into api_key_hash
+        - return plaintext once to caller.
+        """
         if not self.api_key:
             self.api_key = secrets.token_urlsafe(32)
         super().save(*args, **kwargs)
@@ -160,8 +173,8 @@ class ApiUser(models.Model):
     Each visitor/session can optionally be tied to an ApiUser for mapping.
     """
 
-    api_client = models.ForeignKey(
-        ApiClient, on_delete=models.CASCADE, related_name="api_users", db_index=True
+    api_auth = models.ForeignKey(
+        ApiAuth, on_delete=models.CASCADE, related_name="api_users", db_index=True
     )
     external_user_id = models.CharField(
         max_length=255,
@@ -174,11 +187,11 @@ class ApiUser(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        unique_together = ("api_client", "external_user_id")
-        indexes = [models.Index(fields=["api_client", "external_user_id"])]
+        unique_together = ("api_auth", "external_user_id")
+        indexes = [models.Index(fields=["api_auth", "external_user_id"])]
         verbose_name = "API User"
         verbose_name_plural = "API Users"
         ordering = ["-created_at"]
 
     def __str__(self):
-        return f"ApiUser<{self.api_client.name}:{self.external_user_id}>"
+        return f"ApiUser<{self.api_auth.name}:{self.external_user_id}>"

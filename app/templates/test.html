@@ -1,450 +1,458 @@
+{% load static %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Chat — Test Console</title>
+  <title>WS Chat — Minimal Tester</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="shortcut icon" type="image/x-icon" href="{% static 'favicon.ico' %}" />
   <style>
-    .log { scrollbar-width: thin; }
-    textarea { resize: none; }
-    .mono { font-family: ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace; }
-    .json pre { white-space: pre-wrap; word-wrap: break-word; }
-    .btn { @apply rounded px-3 py-2 text-white; }
-    .btn-ghost { @apply rounded px-3 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200; }
-    .kbd { @apply inline-flex items-center rounded border bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium border-slate-200 text-slate-600; }
+    html, body { height: 100%; }
+    .panel { min-height: 180px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .pre { white-space: pre-wrap; }
   </style>
 </head>
 <body class="bg-slate-50 min-h-screen">
-  <div class="mx-auto max-w-7xl p-4">
+  <div class="mx-auto max-w-6xl p-4 space-y-4">
     <!-- Header -->
-    <header class="mb-4 flex items-center justify-between">
+    <header class="flex items-center justify-between">
       <div>
-        <h1 class="text-2xl font-semibold text-slate-900">Chat Console</h1>
-        <p class="text-slate-500 text-sm">
-          Test <span class="mono">/ws/chat/</span> and REST APIs under <span class="mono">/api/*</span>. Export transcripts as PDF/ZIP.
-        </p>
+        <h1 class="text-2xl font-semibold text-slate-900">WS Chat — Minimal Tester</h1>
+        <p class="text-slate-500 text-sm">Connect to <span class="mono">/ws/chat/</span>, stream text & audio, test ping / stop / PTT.</p>
       </div>
-      <div class="flex items-center gap-2">
-        <button id="btnClearLogs" class="btn-ghost">Clear logs</button>
-        <button id="btnCopyLogs" class="btn-ghost">Copy logs</button>
+      <div id="wsBadge" class="inline-flex items-center gap-2 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
+        <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> disconnected
       </div>
     </header>
 
-    <!-- Inputs -->
-    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mb-5">
+    <!-- Connect -->
+    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4">
       <div class="grid gap-3 md:grid-cols-12">
-        <div class="md:col-span-3">
+        <div class="md:col-span-5">
           <label class="text-xs font-medium text-slate-600">Agent bot_id (UUID)</label>
-          <input id="botId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+          <input id="botId" class="w-full rounded border border-slate-300 p-2" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
         </div>
-        <div class="md:col-span-3">
-          <label class="text-xs font-medium text-slate-600">Visitor thread_id</label>
-          <input id="threadId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="user_ab12cd34ef56gh78">
+        <div class="md:col-span-5">
+          <label class="text-xs font-medium text-slate-600">Session thread_id</label>
+          <input id="threadId" class="w-full rounded border border-slate-300 p-2" placeholder="user_0123456789abcdef">
         </div>
-        <div class="md:col-span-3">
-          <label class="text-xs font-medium text-slate-600">External user id</label>
-          <input id="externalUserId" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="partner_user_42">
-        </div>
-        <div class="md:col-span-3">
-          <label class="text-xs font-medium text-slate-600">Chat ID</label>
-          <input id="chatId" type="number" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="123">
-        </div>
-
-        <div class="md:col-span-3">
-          <label class="text-xs font-medium text-slate-600">Website language</label>
-          <select id="websiteLanguage" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500">
-            <option value="en" selected>English</option>
-            <option value="es">Spanish</option>
-            <option value="fr">French</option>
+        <div class="md:col-span-2">
+          <label class="text-xs font-medium text-slate-600">Language</label>
+          <select id="websiteLanguage" class="w-full rounded border border-slate-300 p-2">
+            <option value="en" selected>en</option>
+            <option value="es">es</option>
+            <option value="fr">fr</option>
           </select>
         </div>
-        <div class="md:col-span-3">
-          <label class="text-xs font-medium text-slate-600">API Key</label>
-          <input id="apiKey" class="w-full rounded-lg border border-slate-300 p-2 focus:ring-2 focus:ring-blue-500" placeholder="Api-Key value">
+        <div class="md:col-span-12 flex flex-wrap items-end gap-2 pt-1">
+          <button id="connectBtn" class="rounded bg-blue-600 px-3 py-2 text-white hover:bg-blue-700">Connect</button>
+          <button id="disconnectBtn" class="rounded bg-slate-200 px-3 py-2 text-slate-800 hover:bg-slate-300" disabled>Disconnect</button>
+          <button id="btnPing" class="rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900 ml-auto" disabled>Ping</button>
         </div>
-        <div class="md:col-span-6 flex items-end gap-2">
-          <button id="connectBtn" class="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">Connect WS</button>
-          <button id="disconnectBtn" class="rounded-lg bg-slate-200 px-4 py-2 text-slate-800 hover:bg-slate-300" disabled>Disconnect</button>
-          <label class="inline-flex items-center gap-2 text-slate-700 text-sm ml-2">
-            <input id="muteAudio" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
-            <span>Mute audio (disable TTS)</span>
+      </div>
+    </section>
+
+    <!-- Send -->
+    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4 space-y-3">
+      <div class="flex gap-2">
+        <input id="chatInput" class="flex-1 rounded border border-slate-300 p-3 mono text-sm" placeholder='Type and press Enter or click "Send"' />
+        <button id="sendBtn" class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" disabled>Send</button>
+      </div>
+
+      <div class="grid gap-3 md:grid-cols-12 items-center">
+        <div class="md:col-span-8 flex items-center gap-3">
+          <button id="pttButton"
+                  class="rounded bg-emerald-600 px-4 py-2 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Hold to record, release to send"
+                  disabled>🎤 Hold to Talk</button>
+          <span id="micStatus" class="text-xs text-slate-600">mic: idle</span>
+        </div>
+        <div class="md:col-span-4 flex items-center gap-3 justify-end">
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+            <input id="muteOnSend" type="checkbox" class="rounded border-slate-300 text-blue-600">
+            <span>Start this run muted</span>
           </label>
-          <span id="wsStatus" class="ml-auto inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
-            <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> disconnected
-          </span>
+          <button id="btnToggleMute" class="rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900" disabled>Mute</button>
+          <button id="btnStopAudio" class="rounded bg-rose-600 px-3 py-2 text-white hover:bg-rose-700" disabled>Stop Audio</button>
         </div>
       </div>
     </section>
 
-    <!-- Actions -->
-    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mb-5">
-      <div class="grid md:grid-cols-12 gap-2">
-        <div class="md:col-span-3">
-          <div class="text-xs text-slate-500 mb-1">Agent</div>
-          <button id="btnGetAgent" class="w-full rounded bg-slate-800 px-3 py-2 text-white hover:bg-slate-900">Get Agent</button>
+    <!-- Streams -->
+    <section class="grid gap-4 lg:grid-cols-4">
+      <div class="rounded-2xl bg-white ring-1 ring-black/5 p-4 flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-slate-700">Text stream</h2>
+          <div class="flex gap-2">
+            <button id="textCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+            <button id="textClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+          </div>
         </div>
-        <div class="md:col-span-3">
-          <div class="text-xs text-slate-500 mb-1">Visitor Creation</div>
-          <button id="btnCreateVisitor" class="w-full rounded bg-emerald-600 px-3 py-2 text-white hover:bg-emerald-700">Create Visitor</button>
-        </div>
-        <div class="md:col-span-3">
-          <div class="text-xs text-slate-500 mb-1">Visitors (Paginated)</div>
-          <button id="btnListVisitors" class="w-full rounded bg-indigo-600 px-3 py-2 text-white hover:bg-indigo-700">List Visitors</button>
-        </div>
-        <div class="md:col-span-3">
-          <div class="text-xs text-slate-500 mb-1">Visitor Detail + Chats</div>
-          <button id="btnVisitorDetail" class="w-full rounded bg-sky-600 px-3 py-2 text-white hover:bg-sky-700">Fetch Visitor</button>
-        </div>
+        <pre id="textLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
       </div>
 
-      <div class="grid md:grid-cols-12 gap-2 mt-4">
-        <div class="md:col-span-4">
-          <div class="text-xs text-slate-500 mb-1">Export by Visitor</div>
-          <button id="btnExportVisitor" class="w-full rounded bg-rose-600 px-3 py-2 text-white hover:bg-rose-700">Export (thread_id + bot_id)</button>
+      <div class="rounded-2xl bg-white ring-1 ring-black/5 p-4 flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-slate-700">Audio</h2>
+          <div class="flex gap-2">
+            <button id="audioClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+          </div>
         </div>
-        <div class="md:col-span-4">
-          <div class="text-xs text-slate-500 mb-1">Export by ApiUser</div>
-          <button id="btnExportUser" class="w-full rounded bg-amber-600 px-3 py-2 text-white hover:bg-amber-700">Export (external_user_id + bot_id)</button>
+        <pre id="audioLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
+        <audio id="audioPlayer" class="mt-2 w-full" controls></audio>
+      </div>
+
+      <div class="rounded-2xl bg-white ring-1 ring-black/5 p-4 flex flex-col lg:col-span-2">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-slate-700">Events</h2>
+          <div class="flex gap-2">
+            <button id="evtCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+            <button id="evtClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+          </div>
         </div>
-        <div class="md:col-span-4">
-          <div class="text-xs text-slate-500 mb-1">Export Single Chat</div>
-          <button id="btnExportChat" class="w-full rounded bg-teal-600 px-3 py-2 text-white hover:bg-teal-700">Export (chat_id + bot_id)</button>
-        </div>
+        <pre id="evtLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
       </div>
     </section>
 
-    <!-- Results & Chat -->
-    <div class="grid lg:grid-cols-2 gap-5">
-      <!-- Results (tables + pagination) -->
-      <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-sm font-medium text-slate-700">Results</h2>
-          <div class="flex items-center gap-2">
-            <label class="text-xs text-slate-500">Page size</label>
-            <select id="pageSize" class="rounded border border-slate-300 p-1 text-sm">
-              <option>10</option>
-              <option>20</option>
-              <option>50</option>
-              <option>100</option>
-            </select>
-          </div>
-        </div>
-        <div id="resultsInfo" class="text-xs text-slate-500 mb-2"></div>
-        <div id="resultsTable" class="overflow-x-auto rounded border border-slate-200"></div>
-
-        <!-- Pagination footer (shared) -->
-        <div class="mt-3 flex items-center justify-between">
-          <div class="text-xs text-slate-500" id="resultsSummary"></div>
-          <div class="flex items-center gap-2">
-            <button id="btnPrev" class="btn-ghost" disabled>Prev</button>
-            <button id="btnNext" class="btn-ghost" disabled>Next</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Chat area -->
-      <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 flex flex-col h-[68vh]">
-        <div id="chatLog" class="log flex-1 space-y-3 overflow-y-auto p-4"></div>
-        <form id="chatForm" class="flex gap-2 p-3 border-t">
-          <textarea id="chatInput" rows="1" class="flex-1 rounded-xl border border-slate-300 p-3 focus:ring-2 focus:ring-blue-500" placeholder="Type a message… (Enter to send)"></textarea>
-          <button id="sendBtn" type="submit" class="rounded-xl bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" disabled>Send</button>
-        </form>
-      </section>
-    </div>
-
-    <!-- JSON log -->
-    <section class="rounded-2xl bg-white shadow ring-1 ring-black/5 p-4 mt-5">
+    <!-- YourTax Stats -->
+    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4">
       <div class="flex items-center justify-between mb-2">
-        <h2 class="text-sm font-medium text-slate-700">JSON Log</h2>
-        <div class="flex items-center gap-2 text-xs">
-          <label class="inline-flex gap-1 items-center"><input type="checkbox" id="logFilterGET"> GET</label>
-          <label class="inline-flex gap-1 items-center"><input type="checkbox" id="logFilterPOST" checked> POST</label>
-          <label class="inline-flex gap-1 items-center"><input type="checkbox" id="logFilterEXPORT" checked> EXPORT</label>
+        <h2 class="text-sm font-semibold text-slate-700">YourTax Stats (stats_report)</h2>
+        <div class="flex gap-2">
+          <button id="statsCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+          <button id="statsClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
         </div>
       </div>
-      <div id="jsonLog" class="json mono text-xs text-slate-800 max-h-[260px] overflow-y-auto bg-slate-50 p-3 rounded-lg border border-slate-200"></div>
+      <div class="flex items-center gap-2 mb-2">
+        <span id="statsBadge" class="inline-flex items-center gap-2 rounded-full bg-slate-200 px-2 py-1 text-xs text-slate-700">
+          <span class="h-2 w-2 rounded-full bg-slate-500 inline-block"></span> waiting…
+        </span>
+      </div>
+      <pre id="statsLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
+    </section>
+
+    <!-- JS Console -->
+    <section class="rounded-2xl bg-white ring-1 ring-black/5 p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-sm font-semibold text-slate-700">Console</h2>
+        <div class="flex gap-2">
+          <button id="conCopy" class="rounded bg-slate-200 px-2 py-1 text-xs">Copy</button>
+          <button id="conClear" class="rounded bg-slate-200 px-2 py-1 text-xs">Clear</button>
+        </div>
+      </div>
+      <pre id="conLog" class="panel pre mono bg-slate-50 border border-slate-200 rounded p-2 text-xs"></pre>
     </section>
   </div>
 
-  <audio id="audioPlayer" class="hidden"></audio>
+<script>
+  // ---------- tiny helpers ----------
+  const $ = (s) => document.querySelector(s);
+  const now = () => new Date().toLocaleTimeString();
+  const appendLine = (el, s) => { el.textContent += (el.textContent ? "\n" : "") + s; el.scrollTop = el.scrollHeight; };
+  const clearEl = (el) => el.textContent = "";
+  const copyEl = (el) => navigator.clipboard.writeText(el.textContent || "");
+  function normalizeThreadId(raw) {
+    const x = (raw || '').trim();
+    const m = x.match(/([0-9a-f]{16})$/i);
+    if (x.startsWith('user_') && m) return `user_${m[1].toLowerCase()}`;
+    if (m) return `user_${m[1].toLowerCase()}`;
+    return x;
+  }
+  function setBadge(connected){
+    const el = $('#wsBadge');
+    el.innerHTML = `<span class="h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-500'} inline-block"></span> ${connected ? 'connected' : 'disconnected'}`;
+    el.classList.toggle('bg-emerald-100', connected);
+    el.classList.toggle('bg-slate-200', !connected);
+  }
+  function setStats(ok, text='waiting…'){
+    const el = $('#statsBadge');
+    el.innerHTML = `<span class="h-2 w-2 rounded-full ${ok===true ? 'bg-emerald-500' : ok===false ? 'bg-rose-500' : 'bg-slate-500'} inline-block"></span> ${text}`;
+    el.classList.toggle('bg-emerald-100', ok===true);
+    el.classList.toggle('bg-rose-100', ok===false);
+    el.classList.toggle('bg-slate-200', ok==null);
+    el.classList.remove('bg-slate-200');
+    if (ok==null) el.classList.add('bg-slate-200');
+  }
+  function b64ToBlob(b64, mime='audio/mpeg') {
+    const bin = atob(b64);
+    const buf = new Uint8Array(bin.length);
+    for (let i=0;i<bin.length;i++) buf[i] = bin.charCodeAt(i);
+    return new Blob([buf], { type: mime });
+  }
 
-  <script>
-    const $ = (s) => document.querySelector(s);
-    const nowLocal = () => new Date().toLocaleString();
-    const escapeHTML = (s) => (s||'').replace(/[&<>]/g, (c)=>({ '&':'&amp;','<':'&lt;','>':'&gt;' }[c]));
-    const toJSON = async (res) => { try { return await res.json(); } catch { return {}; } };
+  // ---------- console capture ----------
+  (function(){
+    const con = $('#conLog');
+    const orig = { log: console.log, warn: console.warn, error: console.error };
+    console.log = (...args)=>{ orig.log(...args); try { appendLine(con, `[${now()}] LOG ${args.map(String).join(' ')}`);}catch{} };
+    console.warn = (...args)=>{ orig.warn(...args); try { appendLine(con, `[${now()}] WARN ${args.map(String).join(' ')}`);}catch{} };
+    console.error = (...args)=>{ orig.error(...args); try { appendLine(con, `[${now()}] ERROR ${args.map(String).join(' ')}`);}catch{} };
+    $('#conCopy').onclick = ()=>copyEl(con);
+    $('#conClear').onclick = ()=>clearEl(con);
+  })();
 
-    // --- Toasts ---
-    function toast(msg, ok=true){
-      const el = document.createElement('div');
-      el.className = `fixed right-4 top-4 z-50 rounded-lg px-3 py-2 text-sm shadow ${
-        ok ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-      }`;
-      el.textContent = msg;
-      document.body.appendChild(el);
-      setTimeout(()=>{ el.remove(); }, 1600);
-    }
+  // ---------- WS + audio ----------
+  let ws = null;
+  let audioMuted = false;
+  const audioEl = $('#audioPlayer');
+  let audioQueue = [];
+  let playing = false;
+  let activeUrl = null;
 
-    // --- JSON Log ---
-    const logState = { GET:true, POST:true, EXPORT:true };
-    $('#logFilterGET').onchange = (e)=>{ logState.GET = e.target.checked; };
-    $('#logFilterPOST').onchange = (e)=>{ logState.POST = e.target.checked; };
-    $('#logFilterEXPORT').onchange = (e)=>{ logState.EXPORT = e.target.checked; };
+  function buildWsUrl() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const bot = encodeURIComponent($('#botId').value.trim());
+    const thr = encodeURIComponent(normalizeThreadId($('#threadId').value.trim()));
+    const lang = encodeURIComponent($('#websiteLanguage').value.trim() || 'en');
+    return `${proto}://${location.host}/ws/chat/?bot_id=${bot}&thread_id=${thr}&website_language=${lang}`;
+  }
 
-    function logJSON(tag, obj, kind='GET'){
-      if (!logState[kind]) return;
-      const el = $('#jsonLog');
-      const block = document.createElement('div');
-      block.className = 'mb-3';
-      block.innerHTML = `<div class="text-slate-500 mb-1">${escapeHTML(tag)}</div><pre>${escapeHTML(JSON.stringify(obj, null, 2))}</pre>`;
-      el.prepend(block);
-    }
-    $('#btnClearLogs').onclick = ()=>{ $('#jsonLog').innerHTML=''; };
-    $('#btnCopyLogs').onclick = async ()=>{
-      const text = Array.from($('#jsonLog').querySelectorAll('pre')).map(p=>p.textContent).join('\n\n');
-      await navigator.clipboard.writeText(text || '');
-      toast('Logs copied');
-    };
+  function clearAudioQueue() {
+    try { audioEl.pause(); } catch {}
+    if (activeUrl) { try { URL.revokeObjectURL(activeUrl); } catch {} activeUrl = null; }
+    audioEl.removeAttribute('src');
+    audioEl.load();
+    audioQueue.forEach(i => { try { URL.revokeObjectURL(i.url); } catch{} });
+    audioQueue = [];
+    playing = false;
+  }
 
-    // --- WebSocket UI ---
-    const audioQueue=[], audioEl=$('#audioPlayer'); let playing=false;
-    function b64ToBlob(b64,mime='audio/mpeg'){const bytes=atob(b64);const buf=new Uint8Array(bytes.length);for(let i=0;i<bytes.length;i++)buf[i]=bytes.charCodeAt(i);return new Blob([buf],{type:mime});}
-    function queueAudio(b64){ const blob=b64ToBlob(b64); const url=URL.createObjectURL(blob); audioQueue.push(url); playNextAudio(); }
-    function playNextAudio(){ if(playing||!audioQueue.length)return; playing=true; const url=audioQueue.shift(); audioEl.src=url;
-      audioEl.onended=()=>{URL.revokeObjectURL(url);playing=false;playNextAudio();};
-      audioEl.onerror=()=>{URL.revokeObjectURL(url);playing=false;playNextAudio();};
-      audioEl.play().catch(()=>{}); }
-
-    let ws=null;
-    function wsUrl(){
-      const proto=location.protocol==='https:'?'wss':'ws';
-      return `${proto}://${location.host}/ws/chat/?bot_id=${encodeURIComponent($('#botId').value)}&thread_id=${encodeURIComponent($('#threadId').value)}&website_language=${encodeURIComponent($('#websiteLanguage').value)}`;
-    }
-    function setBadge(connected){
-      const el = $('#wsStatus');
-      el.innerHTML = `<span class="h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-500'} inline-block"></span> ${connected ? 'connected' : 'disconnected'}`;
-      el.classList.toggle('bg-emerald-100', connected);
-      el.classList.toggle('bg-slate-200', !connected);
-    }
-    function appendMsg(role, text, timings=null){
-      const log = $('#chatLog');
-      const div = document.createElement('div');
-      const side = role === 'user' ? 'justify-end' : role === 'agent' ? 'justify-start' : 'justify-center';
-      div.className = `flex ${side}`;
-      let html;
-      if (role === 'system') html = `<div class="text-xs italic text-slate-500">${escapeHTML(text)}</div>`;
-      else {
-        const bubble = role === 'user' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-900';
-        const label = role === 'user' ? 'You' : 'Agent';
-        html = `
-          <div class="max-w-[85%] rounded-2xl px-4 py-2 ${bubble} shadow-sm prose prose-sm">
-            <div class="text-[10px] opacity-70 mb-1">${label}</div>
-            <div class="markdown">${marked.parse(text || '')}</div>
-            ${timings ? `<div class="mt-2 text-[10px] text-slate-500">⏱ ${escapeHTML(JSON.stringify(timings))}</div>` : ''}
-          </div>`;
-      }
-      div.innerHTML = html;
-      log.appendChild(div);
-      log.scrollTop = log.scrollHeight;
-    }
-
-    $('#connectBtn').onclick=(e)=>{e.preventDefault();
-      const bot=$('#botId').value.trim(), thr=$('#threadId').value.trim();
-      if(!bot||!thr){toast('bot_id and thread_id required', false);return;}
-      ws=new WebSocket(wsUrl());
-      ws.onopen=()=>{ setBadge(true); appendMsg('system','Connected.'); ws.send(JSON.stringify({type:'user_interacted'})); $('#sendBtn').disabled=false; $('#disconnectBtn').disabled=false; toast('WS connected'); };
-      ws.onmessage=(evt)=>{
-        const msg=JSON.parse(evt.data||'{}');
-        switch(msg.type){
-          case 'welcome_text': appendMsg('agent', msg.text); break;
-          case 'text_query':   appendMsg('user', msg.text); break; // rely on server echo
-          case 'text_response': appendMsg('agent', msg.text); break;
-          case 'audio_response': if(!$('#muteAudio').checked && msg.audio) queueAudio(msg.audio); break;
-          case 'response_done': appendMsg('agent', msg.answer||'', msg.timings); break;
-          case 'stop_audio': audioQueue.length=0; audioEl.pause(); playing=false; appendMsg('system','Audio stopped.'); break;
-          case 'error': appendMsg('system','Error: '+(msg.message||'unknown')); break;
-        }
-      };
-      ws.onclose=()=>{ setBadge(false); appendMsg('system','Disconnected.'); $('#sendBtn').disabled=true; $('#disconnectBtn').disabled=true; toast('WS disconnected', false); };
-      ws.onerror=()=>appendMsg('system','WebSocket error.');
-    };
-    $('#disconnectBtn').onclick=(e)=>{e.preventDefault(); if(ws){ws.close(); ws=null;} };
-
-    $('#chatForm').onsubmit=(e)=>{
-      e.preventDefault();
-      if(!ws||ws.readyState!==1) return;
-      const text=$('#chatInput').value.trim();
-      if(!text) return;
-      ws.send(JSON.stringify({ type:'text_query', text, local_time: nowLocal(), muteAudio: $('#muteAudio').checked }));
-      $('#chatInput').value = '';
-    };
-
-    // --- REST helpers ---
-    async function apiGET(url, tag='GET'){
-      const key=$('#apiKey').value.trim(); if(!key){ toast('API key required', false); return null; }
-      const res = await fetch(url, { headers: { Authorization: `Api-Key ${key}` }});
-      const ctype = res.headers.get('Content-Type') || '';
-      if (!ctype.includes('application/json')) { toast(`Unexpected content-type: ${ctype}`, false); return null; }
-      const payload = await res.json();
-      logJSON(`${tag} ${url}`, payload, 'GET');
-      if (payload.status && payload.status !== 'success') toast(`${payload.status}: ${payload.message || 'error'}`, false);
-      return payload;
-    }
-    async function apiPOST(url, body, tag='POST'){
-      const key=$('#apiKey').value.trim(); if(!key){ toast('API key required', false); return null; }
-      const res = await fetch(url, { method:'POST', headers: { 'Content-Type':'application/json', Authorization: `Api-Key ${key}` }, body: JSON.stringify(body) });
-      const payload = await toJSON(res);
-      logJSON(`${tag} ${url}`, payload, 'POST');
-      if (!res.ok || (payload.status && payload.status !== 'success')) { toast(`${payload.status || 'HTTP '+res.status}: ${payload.message || 'error'}`, false); }
-      else toast('OK');
-      return payload;
-    }
-    async function downloadBinary(path){
-      const key=$('#apiKey').value.trim(); if(!key){ toast('API key required', false); return; }
-      const res = await fetch(path, { headers: { Authorization: `Api-Key ${key}` }});
-      const ctype = res.headers.get('Content-Type') || '';
-      if (ctype.includes('application/json')) {
-        const payload = await res.json(); logJSON(`EXPORT ${path}`, payload, 'EXPORT');
-        toast(`${payload.status || 'error'}: ${payload.message || 'Export failed'}`, false);
-        return;
-      }
-      if (!res.ok) { toast(`HTTP ${res.status} during export`, false); return; }
-      const dispo = res.headers.get('Content-Disposition') || '';
-      const filename = (dispo.match(/filename="([^"]+)"/)||[])[1] || 'download';
-      const blob = await res.blob();
+  function queueAudio(b64) {
+    try {
+      const blob = b64ToBlob(b64, 'audio/mpeg');
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
-      setTimeout(()=>URL.revokeObjectURL(url), 1500);
-      toast('Downloaded');
+      audioQueue.push({ url });
+      appendLine($('#audioLog'), `[${now()}] queued audio (${(blob.size/1024).toFixed(1)} KB)`);
+      playNext();
+    } catch (e) {
+      appendLine($('#audioLog'), `[${now()}] ! queue error: ${e}`);
     }
+  }
 
-    // --- Results table + pagination (shared for all list endpoints) ---
-    const pager = { next:null, prev:null, total:0, lastTag:'' };
+  function playNext(){
+    if (playing || !audioQueue.length) return;
+    playing = true;
+    if (activeUrl) { try { URL.revokeObjectURL(activeUrl); } catch{} }
+    const item = audioQueue.shift();
+    activeUrl = item.url;
+    audioEl.src = activeUrl;
+    audioEl.muted = audioMuted;
+    audioEl.onended = () => { playing = false; playNext(); };
+    audioEl.onerror = () => { playing = false; appendLine($('#audioLog'), `[${now()}] ! playback error`); playNext(); };
+    audioEl.play().catch(err => { appendLine($('#audioLog'), `[${now()}] ! play error: ${err}`); playing = false; });
+  }
 
-    function renderTable(tag, page){
-      pager.lastTag = tag;
-      const container = $('#resultsTable');
-      container.innerHTML = '';
-      $('#resultsInfo').textContent = '';
-      $('#resultsSummary').textContent = '';
+  // ---------- UI wiring ----------
+  function setControlsEnabled(en){
+    $('#sendBtn').disabled = !en;
+    $('#disconnectBtn').disabled = !en;
+    $('#btnPing').disabled = !en;
+    $('#btnToggleMute').disabled = !en;
+    $('#btnStopAudio').disabled = !en;
+    $('#pttButton').disabled = !en;
+  }
 
-      if (!page) { container.innerHTML = `<div class="p-3 text-sm text-slate-500">No data.</div>`; return; }
+  $('#connectBtn').onclick = (e)=>{
+    e.preventDefault();
+    const bot=$('#botId').value.trim(), thr=$('#threadId').value.trim();
+    if (!bot || !thr) { alert('bot_id and thread_id required'); return; }
+    $('#threadId').value = normalizeThreadId(thr);
 
-      // Our API shape: { count, next, previous, results }
-      const count = page.count ?? 0;
-      pager.next = page.next || null;
-      pager.prev = page.previous || null;
-      pager.total = count;
+    const url = buildWsUrl();
+    ws = new WebSocket(url);
 
-      $('#btnNext').disabled = !pager.next;
-      $('#btnPrev').disabled = !pager.prev;
+    ws.onopen = () => {
+      setBadge(true);
+      setControlsEnabled(true);
+      setStats(null, 'waiting…');
+      appendLine($('#evtLog'), `[${now()}] open ${url}`);
+      // trigger optional welcome
+      try { ws.send(JSON.stringify({type: 'user_interacted'})); } catch {}
+    };
+    ws.onclose = (ev) => {
+      setBadge(false);
+      setControlsEnabled(false);
+      appendLine($('#evtLog'), `[${now()}] close code=${ev.code}`);
+      clearAudioQueue();
+    };
+    ws.onerror = (ev) => appendLine($('#evtLog'), `[${now()}] error`);
 
-      const results = page.results;
-      if (!results || (Array.isArray(results) && results.length===0)) {
-        container.innerHTML = `<div class="p-3 text-sm text-slate-500">No results.</div>`;
-        $('#resultsSummary').textContent = `0 of ${count} items`;
-        return;
+    ws.onmessage = (evt) => {
+      let msg = {};
+      try { msg = JSON.parse(evt.data||'{}'); } catch { msg = {}; }
+      const t = msg.type || '';
+      switch (t) {
+        case 'connected':
+          appendLine($('#evtLog'), `[${now()}] connected bot=${msg.bot_id} thread=${msg.thread_id}`);
+          break;
+        case 'response_start':
+          appendLine($('#evtLog'), `[${now()}] response_start`);
+          break;
+        case 'text_response': {
+          const s = (msg.text || '').toString();
+          appendLine($('#textLog'), s);
+          break;
+        }
+        case 'audio_response': {
+          const b64 = (msg.audio || '').toString();
+          if (!b64) { appendLine($('#audioLog'), `[${now()}] ! empty audio payload`); break; }
+          queueAudio(b64);
+          break;
+        }
+        case 'stats_report': {
+          const ok = !!msg.ok;
+          setStats(ok, ok ? 'sent ✓' : 'failed ✗');
+          const summary = {
+            ok,
+            status_code: msg.status_code,
+            message: msg.message,
+            sent: msg.sent,
+            service: msg.service || 'YourTax'
+          };
+          appendLine($('#statsLog'), JSON.stringify(summary, null, 2));
+          appendLine($('#evtLog'), `[${now()}] stats_report ok=${ok} status=${msg.status_code}`);
+          break;
+        }
+        case 'response_done':
+          appendLine($('#evtLog'), `[${now()}] response_done timings=${JSON.stringify(msg.timings||{})}`);
+          break;
+        case 'response_ended':
+          appendLine($('#evtLog'), `[${now()}] response_ended`);
+          break;
+        case 'response_stop':
+          appendLine($('#evtLog'), `[${now()}] response_stop`);
+          break;
+        case 'text_query':
+          appendLine($('#evtLog'), `[${now()}] echo text_query "${(msg.text||'').slice(0,200)}"`);
+          break;
+        case 'pong':
+          appendLine($('#evtLog'), `[${now()}] pong`);
+          break;
+        case 'stop_audio':
+          clearAudioQueue();
+          appendLine($('#evtLog'), `[${now()}] stop_audio`);
+          break;
+        case 'cancelled':
+          appendLine($('#evtLog'), `[${now()}] cancelled`);
+          break;
+        case 'error':
+          appendLine($('#evtLog'), `[${now()}] ERROR ${msg.message || 'unknown'}`);
+          break;
+        default:
+          appendLine($('#evtLog'), `[${now()}] ${t || 'unknown'} ${JSON.stringify(msg)}`);
       }
+    };
+  };
 
-      // If it's NOT array, treat as object with a "chats" list (Visitor detail)
-      let rows = [], columns = [];
-      if (Array.isArray(results)) {
-        // Visitors list (array of visitors)
-        columns = ["thread_id","created_at"];
-        rows = results.map(v => [v.thread_id, v.created_at]);
-        $('#resultsInfo').textContent = 'Visitors';
+  $('#disconnectBtn').onclick = (e)=>{ e.preventDefault(); if (ws) { ws.close(); ws=null; } };
+
+  $('#btnPing').onclick = (e)=>{ e.preventDefault(); if (ws && ws.readyState===1) ws.send(JSON.stringify({type:'ping'})); };
+
+  $('#btnToggleMute').onclick = (e)=>{
+    e.preventDefault();
+    audioMuted = !audioMuted;
+    audioEl.muted = audioMuted;
+    $('#btnToggleMute').textContent = audioMuted ? 'Unmute' : 'Mute';
+  };
+
+  $('#btnStopAudio').onclick = (e)=>{
+    e.preventDefault();
+    if (ws && ws.readyState===1) ws.send(JSON.stringify({type:'stop_audio'}));
+    clearAudioQueue();
+  };
+
+  $('#sendBtn').onclick = sendText;
+  $('#chatInput').addEventListener('keydown', (e)=>{ if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }});
+  function sendText(){
+    if (!ws || ws.readyState!==1) return;
+    const text = $('#chatInput').value.trim();
+    if (!text) return;
+    const muted = !!$('#muteOnSend').checked;
+    ws.send(JSON.stringify({ type:'text_query', text, local_time: new Date().toLocaleString(), muteAudio: muted }));
+    $('#chatInput').value = '';
+  }
+
+  // ---------- Push-to-Talk ----------
+  let mediaStream = null, recorder = null, chunks = [];
+  let recMime = 'audio/webm';
+  function pickRecorderMime() {
+    const cand = [
+      'audio/webm;codecs=opus','audio/webm',
+      'audio/ogg;codecs=opus','audio/ogg',
+      'audio/mp4;codecs=mp4a.40.2','audio/mp4'
+    ];
+    for (const m of cand) if (window.MediaRecorder?.isTypeSupported?.(m)) return m;
+    return 'audio/webm';
+  }
+  async function ensureMic() {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { return null; }
+  }
+  async function startPTT() {
+    if (!ws || ws.readyState!==1) return;
+    $('#pttButton').classList.add('ring-4','ring-emerald-300');
+    $('#micStatus').textContent = 'recording…';
+    try {
+      mediaStream = await ensureMic();
+      if (!mediaStream) { $('#micStatus').textContent='mic denied'; return; }
+      recMime = pickRecorderMime();
+      recorder = new MediaRecorder(mediaStream, { mimeType: recMime, audioBitsPerSecond: 64000 });
+      chunks = [];
+      recorder.ondataavailable = (ev)=>{ if (ev.data && ev.data.size) chunks.push(ev.data); };
+      recorder.start();
+    } catch (e) {
+      $('#micStatus').textContent = `! mic error: ${e}`;
+      $('#pttButton').classList.remove('ring-4','ring-emerald-300');
+    }
+  }
+  async function stopPTT(send=true) {
+    $('#pttButton').classList.remove('ring-4','ring-emerald-300');
+    try {
+      if (!recorder) { $('#micStatus').textContent='mic: idle'; return; }
+      await new Promise(res => { recorder.onstop = res; recorder.stop(); });
+      const blob = new Blob(chunks, { type: recMime });
+      if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+      recorder = null; mediaStream = null;
+      // convert to base64 (without data URL header)
+      const dataUrl = await (new Promise((resolve,reject)=>{
+        const r = new FileReader();
+        r.onloadend = ()=>resolve(r.result); r.onerror = reject; r.readAsDataURL(blob);
+      }));
+      const b64 = (String(dataUrl).split(',')[1] || '');
+      if (send && ws && ws.readyState===1) {
+        const fmt = recMime.includes('mp4') ? 'm4a' : recMime.includes('ogg') ? 'ogg' : 'webm';
+        ws.send(JSON.stringify({ type: 'audio_query', audio: b64, format: fmt, muteAudio: $('#muteOnSend').checked }));
+        appendLine($('#evtLog'), `[${now()}] sent audio_query size=${b64.length} fmt=${fmt}`);
+        $('#micStatus').textContent = `sent ${(blob.size/1024).toFixed(1)} KB`;
       } else {
-        // Visitor detail: results is the Visitor object with paginated "chats" already applied
-        const visitor = results;
-        const chats = visitor.chats || [];
-        columns = ["id","query","answer","question_type","created_at"];
-        rows = chats.map(c => [
-          c.id,
-          (c.query || '').slice(0,120),
-          (c.answer || '').slice(0,120),
-          // prefer top-level question_type; else meta.question_type
-          Array.isArray(c.question_type) ? c.question_type.join(', ') : (
-            (c.meta && Array.isArray(c.meta.question_type)) ? c.meta.question_type.join(', ') : ''
-          ),
-          c.created_at
-        ]);
-        $('#resultsInfo').innerHTML = `Visitor <span class="mono">${escapeHTML(visitor.thread_id)}</span> — Chats`;
+        $('#micStatus').textContent = 'not connected';
       }
-
-      // Build table
-      let html = `<table class="min-w-full text-sm">
-        <thead class="bg-slate-50">
-          <tr>${columns.map(c=>`<th class="px-3 py-2 text-left font-semibold text-slate-700">${escapeHTML(c)}</th>`).join('')}</tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          ${rows.map(r=>`<tr>${r.map(cell=>`<td class="px-3 py-2 align-top">${escapeHTML(String(cell ?? ''))}</td>`).join('')}</tr>`).join('')}
-        </tbody>
-      </table>`;
-      container.innerHTML = html;
-
-      // Summary
-      const showing = Array.isArray(results) ? results.length : (results.chats || []).length;
-      $('#resultsSummary').textContent = `${showing} shown • total ${count}`;
+    } catch (e) {
+      $('#micStatus').textContent = `! send error: ${e}`;
+    } finally {
+      chunks = [];
+      setTimeout(()=>$('#micStatus').textContent='mic: idle', 800);
     }
+  }
+  const ptt = $('#pttButton');
+  ptt.addEventListener('mousedown', (e)=>{ e.preventDefault(); startPTT(); });
+  ptt.addEventListener('touchstart', (e)=>{ e.preventDefault(); startPTT(); }, {passive:false});
+  const finish = (e)=>{ e.preventDefault(); stopPTT(true); };
+  ptt.addEventListener('mouseup', finish);
+  ptt.addEventListener('mouseleave', (e)=>{ if (recorder) stopPTT(true); });
+  ptt.addEventListener('touchend', finish, {passive:false});
+  ptt.addEventListener('touchcancel', (e)=>{ e.preventDefault(); stopPTT(false); }, {passive:false});
 
-    async function loadPage(url){
-      const payload = await apiGET(url, pager.lastTag || 'GET');
-      if (!payload) return;
-      const data = payload.data || {};
-      renderTable(pager.lastTag, data);
-    }
-
-    $('#btnPrev').onclick = (e)=>{ e.preventDefault(); if (pager.prev) loadPage(pager.prev); };
-    $('#btnNext').onclick = (e)=>{ e.preventDefault(); if (pager.next) loadPage(pager.next); };
-
-    // --- Endpoint buttons ---
-    $('#btnGetAgent').onclick = async () => {
-      const bot=$('#botId').value.trim(); if(!bot){toast('bot_id required', false);return;}
-      const payload = await apiGET(`${location.origin}/api/agents/${encodeURIComponent(bot)}/`, 'AGENT');
-      // Agent is a single object → just log; not tabular
-    };
-
-    $('#btnCreateVisitor').onclick = async () => {
-      const bot=$('#botId').value.trim(); const ext=$('#externalUserId').value.trim();
-      if(!bot||!ext){toast('bot_id and external_user_id required', false);return;}
-      await apiPOST(`${location.origin}/api/visitors/create/`, { external_user_id: ext, bot_id: bot }, 'CREATE');
-    };
-
-    $('#btnListVisitors').onclick = async () => {
-      const bot=$('#botId').value.trim(); const ext=$('#externalUserId').value.trim();
-      if(!bot||!ext){toast('bot_id and external_user_id required', false);return;}
-      const size = Number($('#pageSize').value) || 10;
-      const payload = await apiGET(`${location.origin}/api/visitors/?external_user_id=${encodeURIComponent(ext)}&bot_id=${encodeURIComponent(bot)}&page=1&page_size=${size}`, 'VISITORS');
-      if (!payload) return;
-      renderTable('VISITORS', payload.data);
-    };
-
-    $('#btnVisitorDetail').onclick = async () => {
-      const thr=$('#threadId').value.trim(); if(!thr){toast('thread_id required', false);return;}
-      const size = Number($('#pageSize').value) || 10;
-      const payload = await apiGET(`${location.origin}/api/visitors/${encodeURIComponent(thr)}/?page=1&page_size=${size}`, 'VISITOR');
-      if (!payload) return;
-      renderTable('VISITOR', payload.data);
-    };
-
-    // --- Exports ---
-    $('#btnExportVisitor').onclick = async () => {
-      const bot=$('#botId').value.trim(); const thr=$('#threadId').value.trim();
-      if(!bot||!thr){toast('bot_id and thread_id required', false);return;}
-      await downloadBinary(`/api/exports/chats/?bot_id=${encodeURIComponent(bot)}&thread_id=${encodeURIComponent(thr)}`);
-    };
-    $('#btnExportUser').onclick = async () => {
-      const bot=$('#botId').value.trim(); const ext=$('#externalUserId').value.trim();
-      if(!bot||!ext){toast('bot_id and external_user_id required', false);return;}
-      await downloadBinary(`/api/exports/chats/?bot_id=${encodeURIComponent(bot)}&external_user_id=${encodeURIComponent(ext)}`);
-    };
-    $('#btnExportChat').onclick = async () => {
-      const bot=$('#botId').value.trim(); const cid=$('#chatId').value.trim();
-      if(!bot||!cid){toast('bot_id and chat_id required', false);return;}
-      await downloadBinary(`/api/exports/chats/?bot_id=${encodeURIComponent(bot)}&chat_id=${encodeURIComponent(cid)}`);
-    };
-  </script>
+  // panel copy/clear
+  $('#textCopy').onclick = ()=>copyEl($('#textLog'));
+  $('#textClear').onclick = ()=>clearEl($('#textLog'));
+  $('#audioClear').onclick = ()=>{ clearEl($('#audioLog')); clearAudioQueue(); };
+  $('#evtCopy').onclick = ()=>copyEl($('#evtLog'));
+  $('#evtClear').onclick = ()=>clearEl($('#evtLog'));
+  $('#statsCopy').onclick = ()=>copyEl($('#statsLog'));
+  $('#statsClear').onclick = ()=>{ clearEl($('#statsLog')); setStats(null, 'waiting…'); };
+</script>
 </body>
 </html>

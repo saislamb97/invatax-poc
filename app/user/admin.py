@@ -8,7 +8,7 @@ from django.utils.safestring import mark_safe
 from django.urls import path, reverse
 from django.shortcuts import redirect
 
-from user.models import User, ApiClient, ApiUser
+from user.models import User, ApiAuth, ApiUser
 
 
 # ==========================================================
@@ -82,12 +82,12 @@ class CustomUserAdmin(BaseUserAdmin):
 
 
 # ==========================================================
-# 🔑 API Client Admin (Optimized)
+# 🔑 API Auth Admin (Optimized)
 # ==========================================================
-@admin.register(ApiClient)
-class ApiClientAdmin(admin.ModelAdmin):
+@admin.register(ApiAuth)
+class ApiAuthAdmin(admin.ModelAdmin):
     """
-    Manage API clients, their access keys, and allowed origins.
+    Manage API Auth, their access keys, and allowed origins.
     Includes secure inline key regeneration.
     """
 
@@ -124,7 +124,7 @@ class ApiClientAdmin(admin.ModelAdmin):
         """Display the API key and a regenerate button inline."""
         if not obj or not obj.pk:
             return "-"
-        regenerate_url = reverse("admin:user_apiclient_regenerate_key", args=[obj.pk])
+        regenerate_url = reverse("admin:user_apiauth_regenerate_key", args=[obj.pk])
         return format_html(
             '<div style="display:flex; align-items:center; gap:8px;">'
             '<input type="text" value="{}" readonly style="width:380px; font-family:monospace; border-radius:4px; padding:4px;" />'
@@ -144,35 +144,35 @@ class ApiClientAdmin(admin.ModelAdmin):
         urls = super().get_urls()
         custom_urls = [
             path(
-                "<int:client_id>/regenerate-key/",
+                "<int:api_auth_id>/regenerate-key/",
                 self.admin_site.admin_view(self.regenerate_key_view),
-                name="user_apiclient_regenerate_key",
+                name="user_apiauth_regenerate_key",
             ),
         ]
         return custom_urls + urls
 
-    def regenerate_key_view(self, request, client_id, *args, **kwargs):
+    def regenerate_key_view(self, request, api_auth_id, *args, **kwargs):
         """Handle secure key regeneration directly from admin."""
-        client = self.get_object(request, client_id)
-        if not client:
-            self.message_user(request, "API Client not found.", level=messages.ERROR)
+        api_auth = self.get_object(request, api_auth_id)
+        if not api_auth:
+            self.message_user(request, "API Auth not found.", level=messages.ERROR)
             return redirect("..")
 
         new_key = secrets.token_urlsafe(32)
-        client.api_key = new_key
-        client.save(update_fields=["api_key"])
+        api_auth.api_key = new_key
+        api_auth.save(update_fields=["api_key"])
 
         self.message_user(
             request,
             format_html(
                 "✅ API key for <b>{}</b> regenerated successfully.<br>"
                 "<b>New key:</b> <code style='font-family:monospace;'>{}</code>",
-                client.name,
+                api_auth.name,
                 new_key,
             ),
             level=messages.SUCCESS,
         )
-        return redirect(reverse("admin:user_apiclient_change", args=[client.id]))
+        return redirect(reverse("admin:user_apiauth_change", args=[api_auth.id]))
 
     # --------------------------
     # 🧠 Admin Behaviors
@@ -197,22 +197,22 @@ class ApiUserAdmin(PrettyMixin, admin.ModelAdmin):
 
     date_hierarchy = "created_at"
     ordering = ("-created_at",)
-    list_select_related = ("api_client",)
+    list_select_related = ("api_auth",)
     list_per_page = 25
 
     list_display = (
         "external_user_id",
-        "api_client",
+        "api_auth",
         "created_at",
         "is_active",
     )
-    list_filter = ("api_client", "created_at", "is_active")
-    search_fields = ("external_user_id", "api_client__name")
+    list_filter = ("api_auth", "created_at", "is_active")
+    search_fields = ("external_user_id", "api_auth__name")
 
     readonly_fields = ("created_at", "updated_at")
 
     fieldsets = (
-        (None, {"fields": ("api_client", "external_user_id", "is_active")}),
+        (None, {"fields": ("api_auth", "external_user_id", "is_active")}),
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
 

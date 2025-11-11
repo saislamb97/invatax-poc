@@ -11,7 +11,7 @@ from langgraph.graph import StateGraph
 from engine.nodes import (
     QAState,
     n_prepare_agent, n_retrieve_context,
-    planner_node, executor_node, stream_answer, n_persist,
+    planner_node, executor_node, stream_answer, n_persist, n_report_stats,
 )
 
 log = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ class Rag:
     RAG Pipeline:
       prepare_agent -> retrieve_context
       -> planner (tool reasoning) -> executor (tool runs)
-      -> generate (stream answer) -> persist (DB save)
+      -> generate (stream answer) -> persist (DB save) -> report_stats (YourTax)
     """
 
     def __init__(
@@ -86,12 +86,12 @@ class Rag:
 
     async def _persist_node(self, s: QAState) -> QAState:
         """
-        Final node: persist chat + citations to DB, update total timings.
+        Persist chat + citations to DB, update total timings.
         """
         t0 = time.perf_counter()
         s.setdefault("timings", {})
 
-        # Finalize total time before persist
+        # Finalize total time (for stats 'time_used')
         end_before = time.perf_counter()
         s["timings"]["end"] = end_before
         start = s["timings"].get("start", end_before)
@@ -105,13 +105,38 @@ class Rag:
         out["timings"]["persist_ms"] = int((time.perf_counter() - t0) * 1000)
         return out
 
+    async def _report_stats(self, s: QAState) -> QAState:
+        """
+        Final node: report chat stats to YourTax and notify client.
+        """
+        t0 = time.perf_counter()
+        out = await n_report_stats(s)
+        out["timings"]["report_stats_ms"] = int((time.perf_counter() - t0) * 1000)
+
+        if self.queue:
+            rep = out.get("__stats_report__") or {}
+            msg = {
+                "type": "stats_report",
+                "ok": bool(rep.get("ok")),
+                "status_code": rep.get("status_code"),
+                "message": (rep.get("response_json") or {}).get("message")
+                           or rep.get("error")
+                           or (rep.get("response_text") or "")[:240],
+                "sent": rep.get("sent") or {},
+                "service": "YourTax",
+            }
+            try:
+                await self.queue.put(msg)
+            except Exception:
+                log.exception("[Rag] failed to emit stats_report")
+        return out
+
     # ==========================================================
     # Graph Wiring
     # ==========================================================
     def _build_graph(self):
         """
-        Define the logical RAG flow:
-        prepare_agent -> retrieve_context -> planner -> executor -> generate -> persist
+        prepare_agent -> retrieve_context -> planner -> executor -> generate -> persist -> report_stats
         """
         g = StateGraph(QAState, configurable={"thread_id"})
 
@@ -121,6 +146,7 @@ class Rag:
         g.add_node("executor", self._executor)
         g.add_node("generate", self._generate)
         g.add_node("persist", self._persist_node)
+        g.add_node("report_stats", self._report_stats)
 
         g.set_entry_point("prepare_agent")
         g.add_edge("prepare_agent", "retrieve_context")
@@ -128,7 +154,8 @@ class Rag:
         g.add_edge("planner", "executor")
         g.add_edge("executor", "generate")
         g.add_edge("generate", "persist")
-        g.set_finish_point("persist")
+        g.add_edge("persist", "report_stats")
+        g.set_finish_point("report_stats")
 
         return g.compile()
 
@@ -144,7 +171,7 @@ class Rag:
     ) -> Dict[str, Any]:
         """
         Run the full RAG pipeline.
-        Returns answer + timing details.
+        Returns answer + timing details (+ stats_report if available).
         """
         state: QAState = {
             "query": (query or "").strip(),
@@ -159,7 +186,7 @@ class Rag:
 
         final_state: QAState = {}
 
-        # ✅ Generate a unique thread ID (visitor-specific session)
+        # Unique id for the graph run (internal)
         thread_id = f"{visitor_id}-{uuid.uuid4().hex[:8]}"
 
         try:
@@ -181,4 +208,5 @@ class Rag:
         return {
             "answer": final_state.get("answer", "") or "No response generated.",
             "timings": final_state.get("timings", {}),
+            "stats_report": final_state.get("__stats_report__", {}),
         }

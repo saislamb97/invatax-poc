@@ -14,12 +14,13 @@ from django.db.models.fields.files import FieldFile
 from elasticsearch_dsl.connections import connections
 from elasticsearch.helpers import bulk
 from langchain_openai import OpenAIEmbeddings
-
+from django.db import transaction
 from core.selectors import get_llm_config
-from .models import Knowledge, Chat, Visitor
+from .models import Knowledge, Chat, Visitor, Document, _clean_json, _strip_ctrl
 from .documents import KnowledgeDocument, ChatDocument
 from .extract import extract_text, detect_mime
 from .structure import build_chunks
+from django.db.models import Count
 
 log = logging.getLogger(__name__)
 
@@ -420,3 +421,52 @@ def prune_idle_visitors(self, minutes: int = 30) -> None:
         log.exception("[memory] prune_idle_visitors failed: %s", e)
     finally:
         cache.delete(LOCK_KEY_PRUNE)
+
+
+# -------------------------------------------------------------------
+# Document Indexing
+# -------------------------------------------------------------------
+@shared_task
+def index_document(document_id: int) -> dict:
+    """
+    Run full extraction + indexing for a given Document.
+    Handles missing file paths, retries, and robust logging.
+    """
+    try:
+        obj = Document.objects.get(id=document_id)
+    except Document.DoesNotExist:
+        log.warning("[memory.index_document] document %s no longer exists", document_id)
+        return {"status": "gone", "id": document_id}
+
+    log.info("[memory.index_document] start id=%s path=%s", obj.id, getattr(obj.file, "name", ""))
+
+    try:
+        obj.extract_and_index()
+        obj.refresh_search_terms()
+
+        # Defensive scrubbing before partial update
+        obj.title = _strip_ctrl(obj.title or "")
+        obj.content = _strip_ctrl(obj.content or "")
+        obj.meta = _clean_json(obj.meta or {})
+
+        with transaction.atomic():
+            obj.save(
+                update_fields=[
+                    "title",
+                    "content",
+                    "meta",
+                    "index_status",
+                    "normalized_name",
+                    "search_terms",
+                    "sha256",
+                    "updated_at",
+                ]
+            )
+
+        status = obj.index_status
+        log.info("[memory.index_document] completed id=%s status=%s", obj.id, status)
+        return {"status": status, "id": obj.id, "session_id": obj.session_id}
+
+    except Exception as e:
+        log.exception("[memory.index_document] failed id=%s err=%s", document_id, e)
+        return {"status": "error", "id": document_id, "error": str(e)}

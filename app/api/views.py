@@ -1,236 +1,363 @@
 from __future__ import annotations
 import re, zipfile
 from io import BytesIO
-from django.db.models import QuerySet
-from django.http import HttpResponse, FileResponse
+
+from django.http import HttpResponse
 from django.shortcuts import render
-from rest_framework.generics import RetrieveAPIView, GenericAPIView
-from rest_framework.pagination import PageNumberPagination
+
+from rest_framework import status
 from rest_framework.response import Response
+from rest_framework.viewsets import ModelViewSet
 from rest_framework.exceptions import ValidationError, NotFound, PermissionDenied
-from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExample
+from rest_framework.decorators import action
+from rest_framework.filters import SearchFilter, OrderingFilter
+from django_filters.rest_framework import DjangoFilterBackend
 
-from agent.models import Agent
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter
+
+from agent.models import Voice, Avatar, Agent
+from memory.models import Visitor, Chat, Knowledge, Document
 from user.models import ApiUser
-from memory.models import Visitor, Chat
-from api.serializers import AgentSerializer, ApiUserSerializer, VisitorSerializer
+
 from api.permissions import HasValidAPIKeyAndAllowedOrigin
-from api.ip_utils import get_client_ip, get_origin_host, get_active_client  # your utils module
-from api.pdf import render_visitor_pdf, render_chat_pdf
-
-THREAD_ID_PATTERN = re.compile(r"^user_[0-9a-f]{16}$")
-def is_valid_thread_id(value: str | None) -> bool:
-    return bool(value and THREAD_ID_PATTERN.fullmatch(value))
-
-# ==========================================================
-# Pagination
-# ==========================================================
-class DefaultPagination(PageNumberPagination):
-    page_size = 10
-    page_size_query_param = "page_size"
-    max_page_size = 100
-
-    def get_paginated_response(self, data):
-        return Response({
-            "status": "success",
-            "message": "ok",
-            "data": {
-                "count": self.page.paginator.count,
-                "next": self.get_next_link(),
-                "previous": self.get_previous_link(),
-                "results": data,
-            }
-        }, status=200)
-
-# ==========================================================
-# Agent — detail by bot_id
-# ==========================================================
-@extend_schema(
-    summary="Get Agent (by bot_id)",
-    description="Retrieve a single Agent object, including its avatar metadata.",
-    parameters=[OpenApiParameter(
-        name="bot_id", location=OpenApiParameter.PATH,
-        description="Agent bot_id (UUID).", required=True,
-        type={"type": "string", "format": "uuid"},
-    )],
-    responses={200: AgentSerializer},
+from api.mixins import TenantScopedQuerysetMixin
+from api.filters import (
+    VoiceFilter, AvatarFilter, AgentFilter, VisitorFilter,
+    ChatFilter, KnowledgeFilter, DocumentFilter
 )
-class AgentView(RetrieveAPIView):
-    queryset = Agent.objects.select_related("avatar")
-    serializer_class = AgentSerializer
-    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
-    lookup_field = "bot_id"
+from api.serializers import (
+    VoiceReadSerializer, VoiceWriteSerializer,
+    AvatarReadSerializer, AvatarWriteSerializer,
+    AgentReadSerializer, AgentWriteSerializer,
+    ApiUserReadSerializer, ApiUserWriteSerializer,
+    VisitorReadSerializer, VisitorWriteSerializer,
+    ChatReadSerializer, ChatWriteSerializer,
+    KnowledgeReadSerializer, KnowledgeWriteSerializer,
+    DocumentReadSerializer, DocumentWriteSerializer,
+)
+from api.utils import get_client_ip, get_origin_host, get_active_auth
+from core.pdf import render_visitor_pdf, render_chat_pdf
 
-    def retrieve(self, request, *args, **kwargs):
+
+# ==========================================================
+# Return READ serializer on write
+# ==========================================================
+class ReturnReadOnWriteMixin:
+    read_serializer_class = None
+    write_serializer_class = None
+
+    def get_serializer_class(self):
+        if getattr(self, "action", None) in ("create", "update", "partial_update"):
+            return self.write_serializer_class or super().get_serializer_class()
+        return self.read_serializer_class or super().get_serializer_class()
+
+    def _serialize_read(self, instance):
+        serializer = self.read_serializer_class(instance, context=self.get_serializer_context())
+        return serializer.data
+
+    def perform_create(self, serializer):
+        serializer.save()
+
+    def perform_update(self, serializer):
+        serializer.save()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        instance = serializer.instance
+        headers = self.get_success_headers(serializer.data)
+        return Response(self._serialize_read(instance), status=status.HTTP_201_CREATED, headers=headers)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
         instance = self.get_object()
-        data = self.get_serializer(instance, context=self.get_serializer_context()).data
-        return Response({"status": "success", "message": "ok", "data": data}, status=200)
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        instance = serializer.instance
+        return Response(self._serialize_read(instance), status=status.HTTP_200_OK)
+
+    def partial_update(self, request, *args, **kwargs):
+        kwargs["partial"] = True
+        return self.update(request, *args, **kwargs)
+
 
 # ==========================================================
-# 1) VisitorCreateView — create NEW Visitor
+# Swagger shared params
 # ==========================================================
-@extend_schema(
-    summary="Create a new Visitor for an external user + agent",
-    description=("Always creates a NEW Visitor. Creates ApiUser if missing. Returns the new Visitor."),
-    request={"application/json": {"type": "object", "properties": {
-        "external_user_id": {"type": "string"},
-        "bot_id": {"type": "string", "format": "uuid"},
-    }, "required": ["external_user_id", "bot_id"]}},
-    examples=[OpenApiExample("Create Visitor",
-        value={"external_user_id": "partner_user_42","bot_id": "6a97a3c4-5d25-47a8-bb31-b6f35c98e6b7"})],
-    responses={200: VisitorSerializer},
+USER_SCOPE_PARAMS = [
+    OpenApiParameter(
+        name="user_id",
+        location=OpenApiParameter.QUERY,
+        required=False,
+        description="Admin-only: scope to user id",
+    ),
+]
+
+
+# ==========================================================
+# Voices
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List voices"),
+    retrieve=extend_schema(summary="Retrieve a voice"),
+    create=extend_schema(summary="Create a voice (preview_b64 supported)"),
+    update=extend_schema(summary="Update a voice (preview_b64 supported)"),
+    partial_update=extend_schema(summary="Partially update a voice"),
+    destroy=extend_schema(summary="Delete a voice"),
 )
-class VisitorCreateView(GenericAPIView):
-    serializer_class = VisitorSerializer
+@extend_schema(tags=["Voice"])
+class VoiceViewSet(ReturnReadOnWriteMixin, ModelViewSet):
+    queryset = Voice.objects.all().order_by("created_at", "pk")
     permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filterset_class = VoiceFilter
+    search_fields = ["name", "service", "gender"]
+    ordering_fields = ["created_at", "name"]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
 
-    def post(self, request, *args, **kwargs):
-        external_user_id = (request.data.get("external_user_id") or "").strip()
-        bot_id = request.data.get("bot_id")
-        if not external_user_id or not bot_id:
-            raise ValidationError("'external_user_id' and 'bot_id' are required.")
+    read_serializer_class = VoiceReadSerializer
+    write_serializer_class = VoiceWriteSerializer
 
-        client, err = get_active_client(request)
-        if not client:
+
+# ==========================================================
+# Avatars
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List avatars"),
+    retrieve=extend_schema(summary="Retrieve an avatar"),
+    create=extend_schema(summary="Create an avatar (supports *_b64 uploads)"),
+    update=extend_schema(summary="Update an avatar (supports *_b64 uploads)"),
+    partial_update=extend_schema(summary="Partially update an avatar"),
+    destroy=extend_schema(summary="Delete an avatar"),
+)
+@extend_schema(tags=["Avatar"])
+class AvatarViewSet(ReturnReadOnWriteMixin, ModelViewSet):
+    queryset = Avatar.objects.all()
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filterset_class = AvatarFilter
+    search_fields = ["name", "gender", "category"]
+    ordering_fields = ["created_at", "name"]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+
+    read_serializer_class = AvatarReadSerializer
+    write_serializer_class = AvatarWriteSerializer
+
+
+# ==========================================================
+# Agents
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List agents", parameters=USER_SCOPE_PARAMS),
+    retrieve=extend_schema(summary="Retrieve an agent by bot_id"),
+    create=extend_schema(summary="Create an agent (thumbnail_b64 supported)"),
+    update=extend_schema(summary="Update an agent (thumbnail_b64 supported)"),
+    partial_update=extend_schema(summary="Partially update an agent"),
+    destroy=extend_schema(summary="Delete an agent"),
+)
+@extend_schema(tags=["Agent"])
+class AgentViewSet(ReturnReadOnWriteMixin, TenantScopedQuerysetMixin, ModelViewSet):
+    lookup_field = "bot_id"
+    lookup_value_regex = r"[0-9a-fA-F-]{36}"
+
+    queryset = Agent.objects.select_related("user", "voice", "avatar").all()
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filterset_class = AgentFilter
+    search_fields = ["name", "company", "voice__name", "avatar__name"]
+    ordering_fields = ["created_at", "updated_at", "name", "is_active"]
+    user_lookup_field = "user"
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+
+    read_serializer_class = AgentReadSerializer
+    write_serializer_class = AgentWriteSerializer
+
+    def get_queryset(self):
+        return self.scope_to_tenant(super().get_queryset())
+
+    def perform_create(self, serializer):
+        user = self._resolve_auth_user()
+        if not user:
+            raise ValidationError("API key is not linked to a valid user.")
+        serializer.save(user=user)
+
+
+# ==========================================================
+# ApiUsers (scoped by ApiAuth from API key)
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List API Users"),
+    retrieve=extend_schema(summary="Retrieve an API User"),
+    create=extend_schema(summary="Create an API User (api_auth from API key)"),
+    update=extend_schema(summary="Update an API User"),
+    partial_update=extend_schema(summary="Partially update an API User"),
+    destroy=extend_schema(summary="Delete an API User"),
+)
+@extend_schema(tags=["ApiUser"])
+class ApiUserViewSet(ReturnReadOnWriteMixin, ModelViewSet):
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ["external_user_id", "is_active"]
+    search_fields = ["external_user_id"]
+    ordering_fields = ["created_at", "updated_at"]
+
+    read_serializer_class = ApiUserReadSerializer
+    write_serializer_class = ApiUserWriteSerializer
+
+    def get_queryset(self):
+        api_auth, err = get_active_auth(self.request)
+        if not api_auth:
             raise ValidationError(err or "Invalid or inactive API key.")
+        return ApiUser.objects.filter(api_auth=api_auth).order_by("-created_at")
+
+    def perform_create(self, serializer):
+        api_auth, err = get_active_auth(self.request)
+        if not api_auth:
+            raise ValidationError(err or "Invalid or inactive API key.")
+        serializer.save(api_auth=api_auth)
+
+
+# ==========================================================
+# Visitors
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List visitors", parameters=USER_SCOPE_PARAMS),
+    retrieve=extend_schema(summary="Retrieve a visitor by thread_id"),
+    create=extend_schema(summary="Create a visitor (bot_id + optional external_user_id)"),
+    update=extend_schema(summary="Update visitor (switch to another bot_id, optional)"),
+    partial_update=extend_schema(summary="Partially update visitor"),
+    destroy=extend_schema(summary="Delete visitor"),
+)
+@extend_schema(tags=["Visitor"])
+class VisitorViewSet(ReturnReadOnWriteMixin, TenantScopedQuerysetMixin, ModelViewSet):
+    lookup_field = "thread_id"
+    queryset = Visitor.objects.select_related("agent", "api_user", "api_user__api_auth")
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filterset_class = VisitorFilter
+    search_fields = ["thread_id", "agent__name", "agent__bot_id"]
+    ordering_fields = ["created_at"]
+    user_lookup_field = "user"
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+
+    read_serializer_class = VisitorReadSerializer
+    write_serializer_class = VisitorWriteSerializer
+
+    def get_queryset(self):
+        return self.scope_to_tenant(super().get_queryset())
+
+    def perform_create(self, serializer):
+        # Resolve tenant + agent from bot_id; link ApiUser if provided
+        api_auth, err = get_active_auth(self.request)
+        if not api_auth:
+            raise ValidationError(err or "Invalid or inactive API key.")
+        bot_id = serializer.validated_data.get("bot_id")
+        external_user_id = (serializer.validated_data.get("external_user_id") or "").strip()
 
         try:
             agent = Agent.objects.select_related("user").get(bot_id=bot_id)
         except Agent.DoesNotExist:
             raise NotFound("Agent not found.")
-        if agent.user_id != client.user_id:
+        # tenant check
+        if agent.user_id != api_auth.user_id:
             raise PermissionDenied("This agent does not belong to your API key.")
 
-        api_user, _ = ApiUser.objects.get_or_create(api_client=client, external_user_id=external_user_id)
+        api_user = None
+        if external_user_id:
+            api_user, _ = ApiUser.objects.get_or_create(api_auth=api_auth, external_user_id=external_user_id)
 
         visitor = Visitor.objects.create(
             user=agent.user,
             agent=agent,
             api_user=api_user,
-            ip_address=get_client_ip(request),
-            origin=get_origin_host(request) or "",
+            ip_address=get_client_ip(self.request),
+            origin=get_origin_host(self.request) or "",
         )
+        serializer.instance = visitor  # so ReturnReadOnWriteMixin can serialize read form
 
-        data = self.get_serializer(visitor, context=self.get_serializer_context()).data
-        return Response({"status": "success", "message": "ok", "data": data}, status=200)
-
-# ==========================================================
-# 2) VisitorListView — list Visitors (ApiUser + Agent)
-# ==========================================================
-@extend_schema(
-    summary="List Visitors for an external user (scoped to a bot_id)",
-    description="Paginated list of Visitors for (ApiUser, Agent).",
-    parameters=[
-        OpenApiParameter(name="external_user_id", location=OpenApiParameter.QUERY, required=True, type=str),
-        OpenApiParameter(name="bot_id", location=OpenApiParameter.QUERY, required=True, type={"type": "string", "format": "uuid"}),
-        OpenApiParameter(name="page", location=OpenApiParameter.QUERY, required=False, type=int),
-        OpenApiParameter(name="page_size", location=OpenApiParameter.QUERY, required=False, type=int),
-    ],
-    responses={200: VisitorSerializer(many=True)},
-)
-class VisitorListView(GenericAPIView):
-    serializer_class = VisitorSerializer
-    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
-    pagination_class = DefaultPagination
-
-    def get(self, request, *args, **kwargs):
-        external_user_id = (request.query_params.get("external_user_id") or "").strip()
-        bot_id = request.query_params.get("bot_id")
-        if not external_user_id or not bot_id:
-            raise ValidationError("'external_user_id' and 'bot_id' are required.")
-
-        client, err = get_active_client(request)
-        if not client:
+    def perform_update(self, serializer):
+        instance: Visitor = self.get_object()
+        api_auth, err = get_active_auth(self.request)
+        if not api_auth:
             raise ValidationError(err or "Invalid or inactive API key.")
 
-        try:
-            agent = Agent.objects.only("id", "user_id").get(bot_id=bot_id)
-        except Agent.DoesNotExist:
-            raise NotFound("Agent not found.")
-        if agent.user_id != client.user_id:
-            raise PermissionDenied("This agent does not belong to your API key.")
+        bot_id = serializer.validated_data.get("bot_id")
+        external_user_id = serializer.validated_data.get("external_user_id")
 
-        try:
-            api_user = ApiUser.objects.get(api_client=client, external_user_id=external_user_id)
-        except ApiUser.DoesNotExist:
-            paginator = self.pagination_class()
-            page = paginator.paginate_queryset([], request)
-            return paginator.get_paginated_response(page)
+        if bot_id:
+            try:
+                agent = Agent.objects.select_related("user").get(bot_id=bot_id)
+            except Agent.DoesNotExist:
+                raise NotFound("Agent not found.")
+            if agent.user_id != api_auth.user_id:
+                raise PermissionDenied("This agent does not belong to your API key.")
+            instance.agent = agent
+            instance.user = agent.user
 
-        qs = api_user.visitors.filter(agent=agent).order_by("-created_at")
-        paginator = self.pagination_class()
-        page = paginator.paginate_queryset(qs, request)
-        data = VisitorSerializer(page, many=True, context=self.get_serializer_context()).data
-        return paginator.get_paginated_response(data)
+        if external_user_id is not None:
+            external_user_id = external_user_id.strip()
+            if external_user_id == "":
+                instance.api_user = None
+            else:
+                api_user, _ = ApiUser.objects.get_or_create(api_auth=api_auth, external_user_id=external_user_id)
+                instance.api_user = api_user
+
+        instance.save()
+        serializer.instance = instance
+
 
 # ==========================================================
-# 3) VisitorView — detail by thread_id with paginated Chats
+# Chats + Export (export stays under Chat section)
 # ==========================================================
-@extend_schema(
-    summary="Get Visitor (by thread_id) with paginated Chats",
-    description="Return a Visitor identified by thread_id, including paginated chats.",
-    parameters=[
-        OpenApiParameter(name="thread_id", location=OpenApiParameter.PATH, required=True, type=str),
-        OpenApiParameter(name="page", location=OpenApiParameter.QUERY, required=False, type=int),
-        OpenApiParameter(name="page_size", location=OpenApiParameter.QUERY, required=False, type=int),
-    ],
-    responses={200: VisitorSerializer},
+THREAD_ID_PATTERN = re.compile(r"^user_[0-9a-f]{16}$")
+def is_valid_thread_id(value: str | None) -> bool:
+    return bool(value and THREAD_ID_PATTERN.fullmatch(value))
+
+@extend_schema_view(
+    list=extend_schema(summary="List chats", parameters=USER_SCOPE_PARAMS),
+    retrieve=extend_schema(summary="Retrieve a chat"),
+    create=extend_schema(summary="Create a chat (send thread_id)"),
+    update=extend_schema(summary="Update a chat"),
+    partial_update=extend_schema(summary="Partially update a chat"),
+    destroy=extend_schema(summary="Delete a chat"),
 )
-class VisitorView(RetrieveAPIView):
-    serializer_class = VisitorSerializer
+@extend_schema(tags=["Chat"])
+class ChatViewSet(ReturnReadOnWriteMixin, TenantScopedQuerysetMixin, ModelViewSet):
+    queryset = Chat.objects.select_related("visitor", "visitor__agent", "visitor__agent__user")
     permission_classes = [HasValidAPIKeyAndAllowedOrigin]
-    pagination_class = DefaultPagination
-    lookup_field = "thread_id"
+    filterset_class = ChatFilter
+    search_fields = ["query", "answer", "visitor__thread_id"]
+    ordering_fields = ["created_at", "id"]
+    user_lookup_field = "visitor__agent__user"
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
 
-    def get_queryset(self) -> QuerySet[Visitor]:
-        return Visitor.objects.select_related("agent", "api_user", "api_user__api_client")
+    read_serializer_class = ChatReadSerializer
+    write_serializer_class = ChatWriteSerializer
 
-    def retrieve(self, request, *args, **kwargs):
-        visitor = self.get_object()
-        if not is_valid_thread_id(visitor.thread_id):
-            raise ValidationError("Invalid thread_id format.")
+    def get_queryset(self):
+        return self.scope_to_tenant(super().get_queryset())
 
-        # Tenant check: agent user must match API client's user
-        client, err = get_active_client(request)
-        if not client:
-            raise ValidationError(err or "Invalid or inactive API key.")
-        if visitor.agent.user_id != client.user_id:
-            raise PermissionDenied("This visitor does not belong to your API key.")
+    # ---------- Export (merged here) ----------
+    @extend_schema(
+        summary="Export chats as PDF / ZIP",
+        description=(
+            "Provide **one** of the following with `bot_id`:\n"
+            "- `thread_id` → single Visitor PDF\n"
+            "- `external_user_id` → ZIP of PDFs (one per Visitor for that ApiUser + Agent)\n"
+            "- `chat_id` → single Chat PDF\n\n"
+            "All responses are attachments."
+        ),
+        parameters=[
+            OpenApiParameter(name="bot_id", location=OpenApiParameter.QUERY, required=True, type={"type":"string","format":"uuid"}),
+            OpenApiParameter(name="thread_id", location=OpenApiParameter.QUERY, required=False, type=str),
+            OpenApiParameter(name="external_user_id", location=OpenApiParameter.QUERY, required=False, type=str),
+            OpenApiParameter(name="chat_id", location=OpenApiParameter.QUERY, required=False, type=int),
+        ],
+        responses={200: None},
+        tags=["Chat"],
+    )
+    @action(detail=False, methods=["get"], url_path="export")
+    def export(self, request, *args, **kwargs):
+        from user.models import ApiUser as ApiUserModel
 
-        chats_qs = visitor.chats.order_by("-created_at")
-        paginator = self.pagination_class()
-        chats_page = paginator.paginate_queryset(chats_qs, request)
-        data = self.get_serializer(visitor, context={"chats_page": chats_page, **self.get_serializer_context()}).data
-        return paginator.get_paginated_response(data)
-
-# ==========================================================
-# 4) ExportChatsView — PDFs & ZIPs
-# ==========================================================
-@extend_schema(
-    summary="Export chats as PDF / ZIP",
-    description=(
-        "Provide **one** of the following with `bot_id`:\n"
-        "- `thread_id` → single Visitor PDF\n"
-        "- `external_user_id` → ZIP of PDFs (one per Visitor for that ApiUser + Agent)\n"
-        "- `chat_id` → single Chat PDF\n\n"
-        "All responses are attachments."
-    ),
-    parameters=[
-        OpenApiParameter(name="bot_id", location=OpenApiParameter.QUERY, required=True, type={"type":"string","format":"uuid"}),
-        OpenApiParameter(name="thread_id", location=OpenApiParameter.QUERY, required=False, type=str),
-        OpenApiParameter(name="external_user_id", location=OpenApiParameter.QUERY, required=False, type=str),
-        OpenApiParameter(name="chat_id", location=OpenApiParameter.QUERY, required=False, type=int),
-    ],
-    responses={200: None},
-)
-class ExportChatsView(GenericAPIView):
-    """
-    GET with bot_id + exactly one of: thread_id | external_user_id | chat_id.
-    Returns PDF (single) or ZIP (multiple PDFs).
-    """
-    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
-
-    def get(self, request, *args, **kwargs):
         bot_id = request.query_params.get("bot_id")
         thread_id = request.query_params.get("thread_id")
         external_user_id = request.query_params.get("external_user_id")
@@ -240,26 +367,25 @@ class ExportChatsView(GenericAPIView):
         if not bot_id or len(provided) != 1:
             raise ValidationError("Provide 'bot_id' and exactly one of: 'thread_id', 'external_user_id', or 'chat_id'.")
 
-        client, err = get_active_client(request)
-        if not client:
+        api_auth, err = get_active_auth(request)
+        if not api_auth:
             raise ValidationError(err or "Invalid or inactive API key.")
 
-        # Fetch + tenant check
         try:
             agent = Agent.objects.select_related("user").get(bot_id=bot_id)
         except Agent.DoesNotExist:
             raise NotFound("Agent not found.")
-        if agent.user_id != client.user_id:
+        if agent.user_id != api_auth.user_id:
             raise PermissionDenied("This agent does not belong to your API key.")
 
-        # CASE A: thread_id → single Visitor PDF
+        # A) thread_id → single Visitor PDF
         if thread_id:
             if not is_valid_thread_id(thread_id):
                 raise ValidationError("Invalid thread_id format.")
             try:
-                visitor = Visitor.objects.select_related("api_user", "api_user__api_client", "agent").get(
-                    agent=agent, thread_id=thread_id
-                )
+                visitor = Visitor.objects.select_related(
+                    "api_user", "api_user__api_auth", "agent"
+                ).get(agent=agent, thread_id=thread_id)
             except Visitor.DoesNotExist:
                 raise NotFound("Visitor not found.")
             chats = visitor.chats.order_by("created_at").all()
@@ -268,11 +394,11 @@ class ExportChatsView(GenericAPIView):
             filename = f"visitor_{visitor.thread_id}.pdf"
             return _pdf_response(pdf_bytes, filename)
 
-        # CASE B: external_user_id → ZIP (one PDF per Visitor)
+        # B) external_user_id → ZIP of PDFs (one per Visitor)
         if external_user_id:
             try:
-                api_user = ApiUser.objects.get(api_client=client, external_user_id=external_user_id)
-            except ApiUser.DoesNotExist:
+                api_user = ApiUserModel.objects.get(api_auth=api_auth, external_user_id=external_user_id)
+            except ApiUserModel.DoesNotExist:
                 raise NotFound("ApiUser not found for this API key and external_user_id.")
 
             visitors = api_user.visitors.filter(agent=agent).order_by("created_at")
@@ -291,12 +417,12 @@ class ExportChatsView(GenericAPIView):
             resp["Content-Disposition"] = f'attachment; filename="{fname}"'
             return resp
 
-        # CASE C: chat_id → single Chat PDF
+        # C) chat_id → single Chat PDF
         if chat_id:
             try:
-                chat = Chat.objects.select_related("visitor", "visitor__agent", "visitor__api_user", "visitor__api_user__api_client").get(
-                    id=chat_id, visitor__agent=agent
-                )
+                chat = Chat.objects.select_related(
+                    "visitor", "visitor__agent", "visitor__api_user", "visitor__api_user__api_auth"
+                ).get(id=chat_id, visitor__agent=agent)
             except Chat.DoesNotExist:
                 raise NotFound("Chat not found for this agent.")
             visitor = chat.visitor
@@ -305,8 +431,8 @@ class ExportChatsView(GenericAPIView):
             filename = f"chat_{chat.id}.pdf"
             return _pdf_response(pdf_bytes, filename)
 
-        # Should never reach
         raise ValidationError("Unsupported export mode.")
+
 
 def _pdf_response(pdf_bytes: bytes, filename: str) -> HttpResponse:
     resp = HttpResponse(pdf_bytes, content_type="application/pdf")
@@ -314,6 +440,71 @@ def _pdf_response(pdf_bytes: bytes, filename: str) -> HttpResponse:
     resp["Content-Length"] = str(len(pdf_bytes))
     return resp
 
-# Simple dev test endpoint
+
+# ==========================================================
+# Knowledge
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List knowledge", parameters=USER_SCOPE_PARAMS),
+    retrieve=extend_schema(summary="Retrieve knowledge"),
+    create=extend_schema(summary="Create knowledge (supports file_b64)"),
+    update=extend_schema(summary="Update knowledge (supports file_b64)"),
+    partial_update=extend_schema(summary="Partially update knowledge"),
+    destroy=extend_schema(summary="Delete knowledge"),
+)
+@extend_schema(tags=["Knowledge"])
+class KnowledgeViewSet(ReturnReadOnWriteMixin, TenantScopedQuerysetMixin, ModelViewSet):
+    queryset = Knowledge.objects.select_related("user", "agent")
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filterset_class = KnowledgeFilter
+    search_fields = ["title", "agent__name", "agent__bot_id"]
+    ordering_fields = ["created_at", "updated_at", "status"]
+    user_lookup_field = "user"
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+
+    read_serializer_class = KnowledgeReadSerializer
+    write_serializer_class = KnowledgeWriteSerializer
+
+    def get_queryset(self):
+        return self.scope_to_tenant(super().get_queryset())
+
+    def perform_create(self, serializer):
+        # User comes from selected agent in serializer.create; parity with pattern
+        if not self._resolve_auth_user():
+            raise ValidationError("API key is not linked to a valid user.")
+
+# ==========================================================
+# Documents
+# ==========================================================
+@extend_schema_view(
+    list=extend_schema(summary="List documents", parameters=USER_SCOPE_PARAMS),
+    retrieve=extend_schema(summary="Retrieve a document"),
+    create=extend_schema(
+        summary="Upload document (JSON: thread_id, title, file_b64)",
+        description="Uploads a file to a visitor; extraction runs async via signals or task.",
+    ),
+    update=extend_schema(
+        summary="Update document (optionally re-upload)",
+        description="You may resend title+file_b64 to replace the file; you may switch visitor via thread_id.",
+    ),
+    partial_update=extend_schema(summary="Partially update document"),
+    destroy=extend_schema(summary="Delete document"),
+)
+@extend_schema(tags=["Document"])
+class DocumentViewSet(ReturnReadOnWriteMixin, TenantScopedQuerysetMixin, ModelViewSet):
+    queryset = Document.objects.select_related("visitor", "visitor__agent", "visitor__agent__user")
+    permission_classes = [HasValidAPIKeyAndAllowedOrigin]
+    filterset_class = DocumentFilter
+    search_fields = ["title", "visitor__thread_id", "normalized_name", "sha256"]
+    ordering_fields = ["created_at", "updated_at", "index_status"]
+    user_lookup_field = "visitor__agent__user"
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+
+    read_serializer_class = DocumentReadSerializer
+    write_serializer_class = DocumentWriteSerializer
+
+    def get_queryset(self):
+        return self.scope_to_tenant(super().get_queryset())
+
 def testView(request):
     return render(request, "test.html", {})

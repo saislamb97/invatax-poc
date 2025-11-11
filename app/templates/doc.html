@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light only">
+  <title>Invatex Realtime Chat (WebSocket)</title>
+
+  <!-- Tailwind (with Typography plugin) -->
+  <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
+
+  <!-- Highlight.js -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+  <!-- html2pdf (for client-side PDF) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+  <style>
+    html, body { background:#f8fafc; }
+    .link-underline { text-decoration: underline; text-underline-offset: 2px; }
+    .prose pre { background:#f2f4f8; color:#021022; border-radius:.5rem; white-space:pre-wrap; word-break:normal; overflow-wrap:break-word; }
+    .prose :not(pre)>code { background:#f1f5f9; color:#334155; padding:.1rem .35rem; border-radius:.35rem; }
+    @page { size: A4; margin: 20mm; }
+    @media print {
+      .no-print { display:none!important; }
+      body { background:white; }
+      main { max-width:100%!important; }
+      .prose p, .prose pre, .prose blockquote, .prose table, .prose ul, .prose ol { break-inside:avoid; page-break-inside:avoid; }
+      h1,h2,h3,h4 { break-after:avoid-page; page-break-after:avoid; }
+      * { transform:none!important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+  <!-- Header -->
+  <header class="no-print sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
+      <div class="flex items-center gap-3">
+        <div class="h-8 w-8 rounded-xl bg-indigo-600"></div>
+        <div class="leading-tight">
+          <div class="text-sm font-semibold text-slate-900">Invatex Realtime Chat (WebSocket)</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/api/test/" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          Open Test Console (/api/test/)
+        </a>
+        <a href="/api/schema/swagger-ui/" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          REST Docs (Swagger)
+        </a>
+        <button id="btn-pdf" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+          Download PDF
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Content -->
+  <main class="mx-auto max-w-7xl px-4 py-8">
+    <article id="readme-root" class="prose prose-slate max-w-none">
+      <h1>Invatex Realtime Chat (WebSocket)</h1>
+
+      <div class="not-prose my-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="text-xs uppercase tracking-wide text-slate-500">Version</div>
+          <div class="mt-1 font-semibold">1.1.1</div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="text-xs uppercase tracking-wide text-slate-500">Date</div>
+          <div class="mt-1 font-semibold">2025-11-11</div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="text-xs uppercase tracking-wide text-slate-500">Author</div>
+          <div class="mt-1 font-semibold">Saiful Islam</div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-xs uppercase tracking-wide text-slate-500">Base URL</div>
+              <div class="mt-1 font-semibold">
+                <a href="https://invatex.tm8.ai/" class="link-underline text-indigo-700">https://invatex.tm8.ai/</a>
+              </div>
+            </div>
+            <button class="ml-2 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              onclick="navigator.clipboard.writeText('https://invatex.tm8.ai/')">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="not-prose my-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+        <div class="font-semibold">Scope</div>
+        <div class="mt-1">This page documents <u>only</u> the WebSocket chat integration. For any REST/API topics (creating Visitors to get <code>thread_id</code>, exports, etc.), please use <a class="link-underline text-indigo-700" href="/api/schema/swagger-ui/">Swagger UI</a> or <a class="link-underline text-indigo-700" href="/api/schema/redoc/">ReDoc</a>.</div>
+      </div>
+
+      <h2>Endpoint</h2>
+      <pre><code class="language-http">wss://invatex.tm8.ai/ws/chat/?bot_id=&lt;uuid&gt;&amp;thread_id=&lt;user_16hex&gt;&amp;website_language=en</code></pre>
+      <ul>
+        <li><code>bot_id</code> (required) — Agent UUID.</li>
+        <li><code>thread_id</code> (required) — Visitor session id; pattern <code>user_[0-9a-f]{16}</code>.</li>
+        <li><code>website_language</code> (optional) — e.g. <code>en</code>/<code>es</code>/<code>fr</code>; defaults to <code>en</code>.</li>
+      </ul>
+      <div class="not-prose my-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+        ⚠️ WebSocket does <strong>not</strong> use API keys. Validity is enforced by the (<code>bot_id</code>, <code>thread_id</code>) pair belonging to the same tenant.
+      </div>
+
+      <h2>Connection & Close Codes</h2>
+      <ul>
+        <li><code>4000</code> — missing <code>bot_id</code></li>
+        <li><code>4004</code> — no active agent for <code>bot_id</code></li>
+        <li><code>4005</code> — invalid or missing <code>thread_id</code> <em>or</em> not found for agent</li>
+      </ul>
+
+      <h2>Typical Flow</h2>
+      <pre><code class="language-text">Client                Server
+------                ------
+(open WS)     →       {"type":"connected", "bot_id", "thread_id"}
+user_interacted →     text_response (greeting sentences, optional TTS)
+text_query     →      response_start
+                     text_response {text}  (many)
+                     [optional TTS] audio_response {audio}
+                     [optional] stats_report {...}
+                     response_done {timings}
+                     response_ended
+stop_audio     →      stop_audio (ack)
+ping           →      pong
+(new text_query)      cancels prior run → prior run emits {"type":"cancelled"} then {"type":"response_ended"}</code></pre>
+
+      <h2>Event Reference</h2>
+
+      <h3>Client → Server</h3>
+
+      <h4><code>user_interacted</code></h4>
+      <pre><code class="language-json">{ "type": "user_interacted" }</code></pre>
+      <ul>
+        <li>Triggers streaming of the Agent’s <code>welcome</code> as multiple <code>text_response</code> sentences (TTS if enabled).</li>
+      </ul>
+
+      <h4><code>text_query</code></h4>
+      <pre><code class="language-json">{
+  "type": "text_query",
+  "text": "Hello there",
+  "local_time": "2025-11-11 10:03:00",   // optional
+  "muteAudio": false                      // boolean or "true"/"false" string
+}</code></pre>
+      <ul>
+        <li>Starts a new run; any in-flight run is cancelled (you’ll receive <code>cancelled</code> for the prior one).</li>
+        <li><code>muteAudio=true</code> disables TTS for this run only.</li>
+      </ul>
+
+      <h4><code>audio_query</code></h4>
+      <pre><code class="language-json">{
+  "type": "audio_query",
+  "audio": "&lt;RAW base64 only, no 'data:...;base64,' prefix&gt;",
+  "format": "webm",                       // wav | m4a | mp4 | ogg | oga | webm | mp3 | mpeg
+  "muteAudio": true
+}</code></pre>
+      <ul>
+        <li>Server writes audio to disk, transcribes via STT, then internally re-routes as <code>text_query</code>.</li>
+        <li>Errors: <code>{"type":"error","message":"No audio provided"}</code>, <code>{"type":"error","message":"Empty audio received"}</code>, or <code>{"type":"error","message":"Audio processing failed"}</code>.</li>
+      </ul>
+
+      <h4><code>stop_audio</code></h4>
+      <pre><code class="language-json">{ "type": "stop_audio" }</code></pre>
+      <ul>
+        <li>Stops any in-flight TTS playback generation and clears queued audio on the server side.</li>
+        <li><em>Does not</em> cancel the current text generation; text streaming continues.</li>
+        <li>Ack: <code>{"type":"stop_audio","stop_audio":true}</code>.</li>
+      </ul>
+
+      <h4><code>ping</code></h4>
+      <pre><code class="language-json">{ "type": "ping" }</code></pre>
+      <ul>
+        <li>Ack: <code>{"type":"pong"}</code>.</li>
+      </ul>
+
+      <h3>Server → Client</h3>
+
+      <h4><code>connected</code></h4>
+      <pre><code class="language-json">{
+  "type": "connected",
+  "bot_id": "uuid",
+  "thread_id": "user_16hex"
+}</code></pre>
+
+      <h4><code>text_query</code> (echo)</h4>
+      <pre><code class="language-json">{
+  "type": "text_query",
+  "text": "Hello there",
+  "local_time": "2025-11-11 10:03:00"
+}</code></pre>
+
+      <h4><code>response_start</code></h4>
+      <pre><code class="language-json">{ "type": "response_start" }</code></pre>
+
+      <h4><code>text_response</code></h4>
+      <pre><code class="language-json">{
+  "type": "text_response",
+  "text": "Hello! How can I help?",
+  "local_time": "2025-11-11 10:03:00"
+}</code></pre>
+      <ul>
+        <li>Emitted sentence-by-sentence.</li>
+      </ul>
+
+      <h4><code>audio_response</code></h4>
+      <pre><code class="language-json">{
+  "type": "audio_response",
+  "audio": "&lt;base64-mp3&gt;"
+}</code></pre>
+      <ul>
+        <li>Only when TTS is enabled and Agent has a valid <code>voice.service</code> + <code>voice.voice_id</code>.</li>
+      </ul>
+
+      <h4><code>stats_report</code></h4>
+      <p>Represents the YourTax Chat Stats push result. Two forms are possible:</p>
+      <ul>
+        <li><strong>Streamed passthrough</strong> (from engine): arbitrary fields from the producer (e.g., <code>ok</code>, <code>status_code</code>, <code>response_json</code>, <code>response_text</code>, <code>error</code>, <code>sent</code>, <code>service</code>).</li>
+        <li><strong>Fallback normalized</strong> (sent after <code>rag.run()</code> if nothing was streamed):</li>
+      </ul>
+      <pre><code class="language-json">{
+  "type": "stats_report",
+  "ok": true,
+  "status_code": 200,
+  "message": "Submitted",                // derived from response_json.message | error | response_text
+  "sent": { "thread_id": "user_...", "chat_id": 123 },
+  "service": "YourTax"
+}</code></pre>
+
+      <h4><code>response_done</code></h4>
+      <pre><code class="language-json">{
+  "type": "response_done",
+  "timings": {
+    "prepare_agent_ms": 52,
+    "retrieve_context_ms": 18,
+    "planner_ms": 95,
+    "executor_ms": 10,
+    "generate_ms": 712,
+    "persist_ms": 24,
+    "total_ms": 1019
+  }
+}</code></pre>
+
+      <h4><code>response_ended</code></h4>
+      <pre><code class="language-json">{ "type": "response_ended" }</code></pre>
+
+      <h4><code>stop_audio</code> (ack)</h4>
+      <pre><code class="language-json">{ "type": "stop_audio", "stop_audio": true }</code></pre>
+
+      <h4><code>cancelled</code></h4>
+      <pre><code class="language-json">{ "type": "cancelled" }</code></pre>
+      <ul>
+        <li>Sent when a new <code>text_query</code> cancels the previous in-flight run; followed by that run’s <code>response_ended</code>.</li>
+      </ul>
+
+      <h4><code>response_stop</code> (optional)</h4>
+      <pre><code class="language-json">{ "type": "response_stop" }</code></pre>
+      <ul>
+        <li>Forwarded if the engine emits a stop signal mid-stream.</li>
+      </ul>
+
+      <h4><code>error</code></h4>
+      <pre><code class="language-json">{ "type": "error", "message": "..." }</code></pre>
+
+      <h2>Audio & TTS Behavior</h2>
+      <ul>
+        <li><strong>Accepted formats (STT):</strong> wav, m4a, mp4, ogg/oga, webm, mp3/mpeg. Send <em>raw base64</em> only.</li>
+        <li><strong>TTS sanitization:</strong> markdown/emoji/link removal, HTML stripping, punctuation/whitespace normalization, number verbalization, etc.</li>
+        <li><strong>Concurrency:</strong> up to <code>8</code> TTS tasks in parallel (bounded by a semaphore).</li>
+        <li><strong>Stop semantics:</strong> <code>stop_audio</code> halts TTS only; text streaming continues.</li>
+        <li><strong>Per-run mute:</strong> <code>muteAudio</code> is evaluated per request and doesn’t persist across runs.</li>
+      </ul>
+
+      <h2>Welcome Flow</h2>
+      <ul>
+        <li>After <code>user_interacted</code>, server streams the Agent’s configured <code>welcome</code> as multiple <code>text_response</code> chunks (with TTS if enabled).</li>
+      </ul>
+
+      <h2>Minimal Browser Snippet</h2>
+      <pre><code class="language-html">&lt;script&gt;
+const botId = "00000000-0000-0000-0000-000000000000";
+const threadId = "user_0123456789abcdef";
+const lang = "en";
+const proto = location.protocol === "https:" ? "wss" : "ws";
+const url = `${proto}://${location.host}/ws/chat/?bot_id=${encodeURIComponent(botId)}&thread_id=${encodeURIComponent(threadId)}&website_language=${encodeURIComponent(lang)}`;
+
+const ws = new WebSocket(url);
+ws.onopen = () => {
+  ws.send(JSON.stringify({ type: "user_interacted" }));
+  ws.send(JSON.stringify({ type: "text_query", text: "Hello!", local_time: new Date().toLocaleString(), muteAudio: false }));
+};
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data || "{}");
+  if (m.type === "text_response") console.log("AI:", m.text);
+  if (m.type === "audio_response") {
+    const blob = b64ToBlob(m.audio, "audio/mpeg");
+    new Audio(URL.createObjectURL(blob)).play();
+  }
+};
+function b64ToBlob(b64, mime) {
+  const bin = atob(b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return new Blob([buf], { type: mime });
+}
+&lt;/script&gt;</code></pre>
+
+      <h2>wscat Quickstart</h2>
+      <pre><code class="language-bash">npm i -g wscat
+wscat -c "wss://invatex.tm8.ai/ws/chat/?bot_id=&lt;uuid&gt;&amp;thread_id=&lt;user_16hex&gt;&amp;website_language=en"
+# send a text query
+&gt; {"type":"text_query","text":"hello","local_time":"2025-11-11 10:05:00","muteAudio":true}
+# stop audio
+&gt; {"type":"stop_audio"}
+# ping
+&gt; {"type":"ping"}</code></pre>
+
+      <h2>Where are the REST endpoints?</h2>
+      <p>Intentionally omitted here. Please see <a class="link-underline text-indigo-700" href="/api/schema/swagger-ui/">Swagger UI</a> or <a class="link-underline text-indigo-700" href="/api/schema/redoc/">ReDoc</a> for creating Visitor sessions, exporting chats, etc.</p>
+
+      <h2>Changelog</h2>
+      <ul>
+        <li><strong>1.1.1</strong> — Complete event reference (adds <code>stats_report</code> passthrough/fallback and <code>response_stop</code>), explicit close codes, clarified cancellation vs <code>stop_audio</code>.</li>
+        <li><strong>1.1.0</strong> — WebSocket-only docs with /api/test/ link.</li>
+      </ul>
+
+      <h2>Contact</h2>
+      <p>For onboarding and support, contact the service provider. For REST specifics, refer to Swagger/ReDoc.</p>
+    </article>
+  </main>
+
+  <footer class="mx-auto max-w-7xl px-4 pb-10">
+    <div class="rounded-2xl border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
+      © 2025 invatex.tm8.ai — documentation only.
+    </div>
+  </footer>
+
+  <script>
+    // Highlight.js
+    window.addEventListener('DOMContentLoaded', () => {
+      document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+    });
+
+    // PDF export (article only) with header + pagination
+    document.getElementById('btn-pdf').addEventListener('click', () => {
+      const element = document.getElementById('readme-root');
+      element.querySelectorAll('pre').forEach(pre => {
+        pre.style.whiteSpace = 'pre-wrap';
+        pre.style.wordBreak   = 'normal';
+        pre.style.overflowWrap= 'break-word';
+      });
+
+      const opt = {
+        margin: [24, 24, 24, 24],
+        filename: 'Invatex-WebSocket-Doc.pdf',
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false, windowWidth: document.documentElement.scrollWidth },
+        jsPDF: { unit: 'pt', format: 'legal', orientation: 'portrait' },
+        pagebreak: { mode: ['css', 'legacy', 'avoid-all'], avoid: 'p, pre, blockquote, table, h2, h3' }
+      };
+
+      const title = 'Invatex Realtime Chat (WebSocket)';
+      const date  = '2025-11-11';
+
+      html2pdf().set(opt).from(element).toPdf().get('pdf').then(pdf => {
+        const pageCount = pdf.internal.getNumberOfPages();
+        const pageW = pdf.internal.pageSize.getWidth();
+        const left = 28; const right = pageW - 28;
+        for (let i = 1; i <= pageCount; i++) {
+          pdf.setPage(i);
+          pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9);
+          pdf.text(title, left, 18, { maxWidth: pageW - 56 });
+          pdf.setFont('helvetica', 'normal'); pdf.text(date, right, 18, { align: 'right' });
+          pdf.setDrawColor(200); pdf.setLineWidth(0.5); pdf.line(24, 22, pageW - 24, 22);
+          pdf.setFontSize(9); pdf.setTextColor(100);
+          pdf.text(`Page ${i} of ${pageCount}`, right, pdf.internal.pageSize.getHeight() - 12, { align: 'right' });
+        }
+      }).save();
+    });
+  </script>
+</body>
+</html>

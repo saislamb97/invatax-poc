@@ -3,30 +3,6 @@ from django.contrib import admin, messages
 from django.utils.html import format_html, mark_safe
 
 from .models import Voice, Avatar, Agent
-from engine.choices import AGENT_TOOL_CHOICES
-
-
-# =========================
-# Forms
-# =========================
-class AgentAdminForm(forms.ModelForm):
-    # Render ArrayField[str] "tools" as checkboxes
-    tools = forms.MultipleChoiceField(
-        choices=AGENT_TOOL_CHOICES,
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
-        label="Tools",
-        help_text="Select the tools this agent can use."
-    )
-
-    class Meta:
-        model = Agent
-        fields = "__all__"
-
-    def clean_tools(self):
-        data = self.cleaned_data.get("tools") or []
-        return list(data)
-
 
 # =========== VOICE ===========
 @admin.register(Voice)
@@ -85,8 +61,6 @@ class AvatarAdmin(admin.ModelAdmin):
 # =========== AGENT ===========
 @admin.register(Agent)
 class AgentAdmin(admin.ModelAdmin):
-    form = AgentAdminForm
-
     actions = ["activate_selected", "deactivate_selected", "bulk_resave"]
     list_display = ("name", "user", "avatar", "voice", "is_active", "bot_id", "created_at", "preview")
     search_fields = ("name", "bot_id", "user__username")
@@ -97,12 +71,14 @@ class AgentAdmin(admin.ModelAdmin):
         ("Identity", {"fields": ("user", "name", "company", "bot_id", "is_active")}),
         ("Associations", {"fields": ("avatar", "voice", "thumbnail")}),
         ("Behavior", {"fields": ("welcome", "role", "persona", "prompt")}),
-        ("Tools & Websites", {"fields": ("max_tokens", "tools", "websites")}),
+        ("Websites", {"fields": ("max_tokens", "websites")}),
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
 
     def preview(self, obj):
         img = getattr(obj, "thumbnail", None) or getattr(getattr(obj, "avatar", None), "thumbnail", None)
+        if not img:
+            return "—"
         url = getattr(img, "url", None)
         return format_html('<img src="{}" style="max-height:80px;border-radius:10px;" />', url) if url else "—"
     preview.short_description = "Preview"

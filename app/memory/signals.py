@@ -5,14 +5,15 @@ from typing import Iterable, Optional, Set, Callable
 from django.db import transaction
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
-
+from .models import Document
 from .models import Knowledge, Chat, Visitor
 from .tasks import (
     task_sync_knowledge_meta,
     task_sync_chat_meta,
     task_rebuild_chunks,
     _es, _es_config, 
-    _delete_knowledge_chunks
+    _delete_knowledge_chunks,
+    index_document
 )
 
 log = logging.getLogger(__name__)
@@ -90,3 +91,46 @@ def on_chat_saved(sender, instance: Chat, created: bool, **kwargs):
 def on_chat_deleted(sender, instance: Chat, **kwargs):
     """Remove ChatDocument from ES on delete."""
     _on_commit(lambda: task_sync_chat_meta.delay(instance.pk, delete=True))
+
+@receiver(post_save, sender=Document)
+def enqueue_index_on_save(sender, instance: Document, created: bool, **kwargs):
+    """
+    Enqueue document indexing whenever a Document is saved.
+
+    - Runs for both create and update.
+    - Skips if the document is already indexed or has no file.
+    - Defers the Celery task until after DB commit (safe for admin/uploads).
+    """
+
+    try:
+        # Skip if no file exists or Celery shouldn’t re-index
+        if not instance.file:
+            log.warning("document.enqueue: skipped (no file) id=%s", instance.id)
+            return
+
+        should_enqueue = created or instance.index_status == Document.IndexStatus.UNINDEXED
+        if not should_enqueue:
+            log.debug("document.enqueue: skipped id=%s (index_status=%s)", instance.id, instance.index_status)
+            return
+
+        def _enqueue():
+            log.info(
+                "document.enqueue: triggering index_document for id=%s session=%s path=%s",
+                instance.id,
+                instance.session_id,
+                getattr(instance.file, "name", ""),
+            )
+            try:
+                index_document.delay(instance.id)
+            except Exception as e:
+                log.exception("document.enqueue: Celery dispatch failed for id=%s: %s", instance.id, e)
+
+        # Run only after transaction commit (safe for admin + file upload)
+        transaction.on_commit(_enqueue)
+
+    except Exception:
+        log.exception(
+            "document.enqueue: failed for id=%s session=%s",
+            getattr(instance, "id", None),
+            getattr(instance, "session_id", None),
+        )
