@@ -115,9 +115,9 @@ def enqueue_index_on_save(sender, instance: Document, created: bool, **kwargs):
 
         def _enqueue():
             log.info(
-                "document.enqueue: triggering index_document for id=%s session=%s path=%s",
+                "document.enqueue: triggering index_document for id=%s visitor=%s path=%s",
                 instance.id,
-                instance.session_id,
+                instance.visitor_id,
                 getattr(instance.file, "name", ""),
             )
             try:
@@ -130,7 +130,7 @@ def enqueue_index_on_save(sender, instance: Document, created: bool, **kwargs):
 
     except Exception:
         log.exception(
-            "document.enqueue: failed for id=%s session=%s",
+            "document.enqueue: failed for id=%s visitor=%s",
             getattr(instance, "id", None),
-            getattr(instance, "session_id", None),
+            getattr(instance, "visitor_id", None),
         )

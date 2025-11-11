@@ -465,7 +465,7 @@ def index_document(document_id: int) -> dict:
 
         status = obj.index_status
         log.info("[memory.index_document] completed id=%s status=%s", obj.id, status)
-        return {"status": status, "id": obj.id, "session_id": obj.session_id}
+        return {"status": status, "id": obj.id, "visitor_id": obj.visitor_id}
 
     except Exception as e:
         log.exception("[memory.index_document] failed id=%s err=%s", document_id, e)
