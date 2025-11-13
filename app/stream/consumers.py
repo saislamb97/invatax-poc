@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 from asgiref.sync import sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
+from stream.ws_auth import validate_ws_api_key_and_origin
 from memory.models import Visitor
 from agent.selectors import get_agent
 from engine.rag import Rag
@@ -50,13 +51,20 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
     # Lifecycle
     # -------------------------
     async def connect(self):
-        # Pre-initialize attributes so disconnect() is always safe
+        auth, err = await sync_to_async(validate_ws_api_key_and_origin)(self.scope)
+        if not auth:
+            logger.warning("[ws][connect] auth_failed code=4403 err=%s", err)
+            await self.close(code=4403)
+            return
+
+        self.api_auth = auth
+        self.user_id = auth.user_id
+
         self.thread_id: Optional[str] = None
         self.bot_id: Optional[str] = None
         self.website_language: str = "en"
         self.agent = None
         self.agent_id: Optional[int] = None
-        self.user_id: Optional[int] = None
         self.visitor = None
         self.visitor_id: Optional[int] = None
         self.group_name: Optional[str] = None
