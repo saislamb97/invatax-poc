@@ -76,6 +76,7 @@ QuestionType = Literal["Tax_Filing", "Tax_Refund", "Tax_Compliance", "General_Ot
 class QAState(TypedDict, total=False):
     # inputs
     agent_id: int | None
+    chat_id: int | None
     visitor_id: int | str  # NOTE: should be the Visitor PK (int); str OK if numeric
     query: str
 
@@ -644,16 +645,18 @@ async def n_persist(state: QAState) -> QAState:
     @sync_to_async
     def _write():
         with transaction.atomic():
-            Chat.objects.create(
+            chat = Chat.objects.create(
                 visitor_id=visitor_id,
                 query=state.get("query", ""),
                 answer=state.get("answer", ""),
                 citations=cits,
                 meta=meta,
             )
+            return chat.id
 
     try:
-        await _write()
+        chat_id = await _write()
+        state["chat_id"] = chat_id
     except Exception:
         log.exception("[persist] failed to write Chat")
 
@@ -694,11 +697,17 @@ async def n_report_stats(state: QAState) -> QAState:
         "Content-Type": "application/json",
         "Origin": YOURTAX_ORIGIN,
     }
+    chat_id = state.get("chat_id")
+
     payload = {
         "time_used": total_ms,
         "question_type": question_type,
         "count_file": count_file,
+        "chat_id": chat_id,   # ← add this
     }
+
+    # NEW: log full payload before sending
+    log.info("[stats] preparing payload for YourTax: thread=%s payload=%s", thread_id, safe_json(payload))
 
     # HTTP: prefer httpx if available, fall back to requests in a thread
     async def _post() -> Tuple[int, str, Optional[dict]]:
@@ -733,7 +742,7 @@ async def n_report_stats(state: QAState) -> QAState:
             "status_code": status,
             "response_json": data if isinstance(data, dict) else None,
             "response_text": (text or "")[:2000],
-            "sent": {"time_used": total_ms, "question_type": question_type, "count_file": count_file},
+            "sent": {"time_used": total_ms, "question_type": question_type, "count_file": count_file, "chat_id": chat_id},
         }
         if ok:
             log.info("[stats] posted to YourTax: status=%s thread=%s", status, thread_id)
