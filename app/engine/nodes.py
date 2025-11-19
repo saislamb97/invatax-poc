@@ -494,12 +494,19 @@ async def stream_answer(state: QAState, on_sentence) -> QAState:
         "### Classification\n"
         "At the very end of your message, append exactly one line in this format:\n"
         '[[CLASSIFY]] {"question_type": ["Tax_Filing" | "Tax_Refund" | "Tax_Compliance" | "General_Other"], '
-        '"count_file": <nonnegative integer, default 0 if none>}\n'
+        '"count_file": <nonnegative integer>}\n'
         "- Include one or more labels in 'question_type'. If unsure, include \"General_Other\".\n"
-        "- 'count_file' should reflect how many files the user referred to or uploaded for this turn.\n"
-        "- Do not add any other text after this JSON line.\n"
+        "- 'count_file' MUST be derived ONLY from the tool summaries.\n"
+        "  Count the number of documents explicitly reported by tool outputs, e.g.:\n"
+        "    • “Found X document(s)”\n"
+        "    • “Fetched X document(s)”\n"
+        "    • “Analyzed X document(s)”\n"
+        "  These appear in [tool:raw ...] blocks or the ‘Tool results’ summary.\n"
+        "  Do NOT infer from user text. Do NOT guess. If no document counts were mentioned by tools, return 0.\n"
+        "Do not add any other text after this JSON line.\n"
         ">>>"
     )
+
     base_messages.append(SystemMessage(content=classify_instruction))
 
     final_messages = _assemble_messages_with_protection(
