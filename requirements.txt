@@ -59,6 +59,7 @@ django-elasticsearch-dsl==9.0
 django-filter==25.1
 django-kafka==0.13.0
 django-markdown-deux==1.0.6
+django-simpleui==2025.6.24
 django-storages==1.14.6
 django-temporalio==1.4.0
 django-timezone-field==7.1
@@ -182,6 +183,7 @@ pydantic-settings==2.10.1
 pydantic_core==2.33.2
 pydub==0.25.1
 pydyf==0.11.0
+Pygments==2.19.2
 PyMuPDF==1.26.4
 pyOpenSSL==24.2.1
 pypdf==6.0.0
